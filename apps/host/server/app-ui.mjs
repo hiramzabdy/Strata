@@ -15,7 +15,7 @@
  *   folder picker        works: the host runs zenity / kdialog / the desktop portal itself (folder-dialog.mjs), else the page asks for the path
  *   open a file / folder works: the host runs xdg-open itself (chat-files.mjs, artifacts.mjs)
  *   window controls      none to offer: the browser has its own tab and window; the page never called the shell for them
- *   notifications        the page does not use the shell for them; the host sends the one desktop notification it needs (notify-send)
+ *   notifications        the page does not use the shell for them; the host's one desktop notification (notify-send) is off (DESKTOP_NOTIFICATIONS)
  *   app updater          NOT available: Tauri's updater lives in the window process. Settings says so in plain words and the
  *                        engine and component updates (Strata Control) still work.
  */
@@ -52,8 +52,12 @@ export async function openInBrowser(url, { openers = OPENERS, start = startOpene
   return false;
 }
 
+// Hiram, 2026-11-18: las notificaciones de escritorio las decide él. Off: the notice is not sent (the shell still prints it).
+export const DESKTOP_NOTIFICATIONS = false;
+
 /** One desktop notification (notify-send), best effort: no notification daemon or no notify-send is not an error. */
-export function sendNotification(message, { run = execFile, env = externalEnvironment() } = {}) {
+export function sendNotification(message, { run = execFile, env = externalEnvironment(), enabled = DESKTOP_NOTIFICATIONS } = {}) {
+  if (!enabled) return Promise.resolve(false);
   return new Promise(resolve => {
     try { run('notify-send', ['--app-name=Strata', '--icon=dialog-information', 'Strata', message], { env, timeout: 5000 }, error => resolve(!error)); }
     catch { resolve(false); }

@@ -9,6 +9,9 @@
 import { api } from './client';
 import { tr } from './i18n';
 
+/** Hiram, 2026-11-18: las notificaciones de escritorio las decide él. Off: no shell or page notification, no permission asked. */
+export const DESKTOP_NOTICES = false;
+
 /** An answer that came back faster than this does not chime while the person is looking at the window. */
 export const QUICK_MS = 8000;
 const SOUND_URL = '/strata-done-sound.wav';
@@ -52,7 +55,8 @@ export function approvalNotice(tool: string): Notice {
 }
 
 /** Shows a notification through the desktop shell when there is one, else through the page. Returns whether something was shown. */
-export async function showNotice(notice: Notice, deps: { post?: (body: Notice) => Promise<{ shown?: boolean }>; page?: (notice: Notice) => boolean } = {}): Promise<boolean> {
+export async function showNotice(notice: Notice, deps: { post?: (body: Notice) => Promise<{ shown?: boolean }>; page?: (notice: Notice) => boolean; enabled?: boolean } = {}): Promise<boolean> {
+  if (!(deps.enabled ?? DESKTOP_NOTICES)) return false;
   const post = deps.post ?? (body => api.post<{ shown?: boolean }>('/api/shell/notify', body));
   try {
     const result = await post(notice);
@@ -79,6 +83,7 @@ export function approvalNeeded(enabled: boolean, tool: string, focused = windowI
 
 /** Turning approval notifications on in a browser asks the page's permission once; the desktop shell needs none. */
 export async function askNotificationPermission(): Promise<void> {
+  if (!DESKTOP_NOTICES) return;
   try {
     if (typeof Notification !== 'undefined' && Notification.permission === 'default') await Notification.requestPermission();
   } catch { /* some web views have none */ }

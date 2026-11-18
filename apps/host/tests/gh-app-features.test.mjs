@@ -129,10 +129,15 @@ test('the finished-work sound is opt-in, quiet for quick answers in front, and n
 test('approval notifications: shell first, the page second, nothing when off or when Strata is in front', async () => {
   const notice = { title: 'T', body: 'B' };
   const seen = [];
-  assert.equal(await A.showNotice(notice, { post: async () => ({ shown: true }), page: () => { seen.push('page'); return true; } }), true);
+  // off by default (2026-11-18): neither the shell nor the page is asked
+  assert.equal(A.DESKTOP_NOTICES, false);
+  assert.equal(await A.showNotice(notice, { post: async () => { seen.push('post'); return { shown: true }; }, page: () => { seen.push('page'); return true; } }), false);
   assert.deepEqual(seen, []);
-  assert.equal(await A.showNotice(notice, { post: async () => ({ shown: false }), page: () => { seen.push('page'); return true; } }), true);
-  assert.equal(await A.showNotice(notice, { post: async () => { throw new Error('no shell'); }, page: () => { seen.push('page2'); return false; } }), false);
+  const on = { enabled: true };
+  assert.equal(await A.showNotice(notice, { ...on, post: async () => ({ shown: true }), page: () => { seen.push('page'); return true; } }), true);
+  assert.deepEqual(seen, []);
+  assert.equal(await A.showNotice(notice, { ...on, post: async () => ({ shown: false }), page: () => { seen.push('page'); return true; } }), true);
+  assert.equal(await A.showNotice(notice, { ...on, post: async () => { throw new Error('no shell'); }, page: () => { seen.push('page2'); return false; } }), false);
   assert.deepEqual(seen, ['page', 'page2']);
   assert.equal(await A.approvalNeeded(false, 'write_file', false), false);
   assert.equal(await A.approvalNeeded(true, 'write_file', true), false, 'the person is looking at Strata');

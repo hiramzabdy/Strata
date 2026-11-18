@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { EventEmitter } from 'node:events';
-import { createAppUi, openInBrowser, startOpener, APP_UPDATE_UNAVAILABLE, BROWSER_UPDATE_MESSAGE } from '../server/app-ui.mjs';
+import { createAppUi, openInBrowser, startOpener, sendNotification, DESKTOP_NOTIFICATIONS, APP_UPDATE_UNAVAILABLE, BROWSER_UPDATE_MESSAGE } from '../server/app-ui.mjs';
 import { checkComponentUpdates } from '../server/updates.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -60,6 +60,16 @@ test('the shell moves a window host to a browser tab: opens the page, sends the 
   // no browser could be opened: the shell is told, it prints the address
   const none = createAppUi({ env: { STRATA_UI_MODE: 'window' }, open: async () => false, notify: async () => false });
   assert.equal((await none.switchToBrowser({ url: 'http://127.0.0.1:1/' })).opened, false);
+});
+
+test('the desktop notification is off by default: notify-send is not run', async () => {
+  const ran = [];
+  const run = (command, args, options, done) => { ran.push(command); done(null); };
+  assert.equal(DESKTOP_NOTIFICATIONS, false);
+  assert.equal(await sendNotification('Strata opened in your browser', { run, env: {} }), false);
+  assert.deepEqual(ran, []);
+  assert.equal(await sendNotification('Strata opened in your browser', { run, env: {}, enabled: true }), true);
+  assert.deepEqual(ran, ['notify-send']);
 });
 
 test('openers are tried in order until one takes the address', async () => {
