@@ -1,6 +1,6 @@
 # Strata en espera para Ariz
 
-`strata.sh` sirve Qwen 3.8 Flash Next (Q2_0) desde la imagen publicada de Strata, aislado en Docker y cargado a
+`strata.sh` sirve Qwen 3.8 Flash Next (Q2_0) desde la imagen publicada de Strata (0.2.20-cuda13, por digest), aislado en Docker y cargado a
 demanda. Lo usa un servicio de usuario que se declara e instala desde `ariz-core` (`systemd/ariz-strata.socket` y
 `ariz-strata.service`, `runtime.yaml`): aquí vive el código; allí, la declaración.
 
@@ -26,15 +26,48 @@ Lo fija `test_strata_sh.py` (`python3 -m unittest integrations/ariz/test_strata_
 - sirve en una red `--internal`, y `motor` se niega si la red tiene salida;
 - el contexto es 262,144, el peldaño `nativo-262k` de Pixel.
 
-Para medir otra configuración sin tocar el servicio, el script lee del entorno `STRATA_MODEL`, `MODELO_DIR`,
-`STRATA_SET`, `STRATA_CONTEXTO`, `STRATA_MEMORIA` (46g o 52g), `STRATA_IMAGEN` (sólo `ghcr.io/niko1221/strata`
-por digest), `STRATA_FAMILIA` (`qwen` o `coder`) y `STRATA_BORRADOR`. Sin variables, el servicio es el de siempre.
-Strata guarda el pack por cuantización, así que `STRATA_MODEL` admite un sufijo (`IQ2_XS.abliterated-sc117`) que da
-otro volumen de datos y otra marca; `MODELO_DIR` tiene que ser, por su destino real, la carpeta de esa variante.
+Hay un solo modelo, Q2_0, en `~/.local/share/ariz/modelos/qwen3.8-flash-next-gsq-rco-q2_0`, con un solo volumen
+de datos (`strata-datos`). Las variantes de las eliminatorias (IQ3_S, IQ3_XXS, IQ2_XS, la sin censura, Coder) se
+elegían con variables del gestor de systemd que nadie veía desde fuera, porque `/v1/models` daba el mismo nombre para
+todas; se borraron el 2026-11-23. Si `STRATA_MODEL`, `MODELO_DIR`, `STRATA_FAMILIA` o `STRATA_MEMORIA` siguen en el
+entorno, `strata.sh` lo avisa y no las usa.
+
+Para medir otra configuración sin tocar el servicio, el script lee del entorno `STRATA_SET`, `STRATA_CONTEXTO`,
+`STRATA_IMAGEN` (sólo `ghcr.io/niko1221/strata` por digest; así se vuelve también a la imagen anterior) y
+`STRATA_BORRADOR`. Sin variables, el servicio es el de siempre.
 
 La preparación del pack necesita red y se hace a mano, una vez (`strata.sh preparar`); el servicio nunca la hace.
 
+## El despertar
+
+`strata.sh despertar` llama al socket como un cliente y espera a que `/v1/models` dé el modelo cargado. Relee la copia
+de la llave en cada intento, porque `motor` la reinstala al levantarse: en el banco del 2026-11-17, leída una sola vez,
+dio 401 en silencio durante los 1,200 s del plazo y la cola lo contó como «no cabe». Tres 401 seguidos cortan con un
+mensaje que nombra el fichero. Sin la copia (la primera vez) llama igual, porque es la conexión la que levanta el
+servicio. Al responder dice qué imagen, qué pesos y qué volumen están montados.
+
+Un cliente que pregunta por `/v1/models` con un plazo corto (Hermes usa 10 s) falla si Strata dormía: la carga en frío
+tarda unos 30 s. Quien lanza el cliente despierta antes a Strata con `strata.sh despertar`.
+
 ## Medido a 262,144 (Q2_0)
+
+Con la 0.2.20 (2026-11-23, RTX 4070 Ti SUPER de 16 GB, 62 GB de RAM, el mismo pack de la 0.2.13 sin volver a
+prepararlo), en una tanda: despertar en frío, 20 peticiones con herramientas, presupuesto de razonamiento de 256,
+visión con un PNG de 64×64 y dos de 199,989 tokens, razonando y sin razonar.
+
+| | 0.2.20 | 0.2.13, la misma tanda corta |
+|---|---|---|
+| Despertar en frío por el socket | 28.0 s | 27.9 s |
+| Herramientas: llamadas bien formadas | 20 de 20 | 20 de 20 |
+| Herramientas: TTFT y decode (medianas) | 1.0 s · 121.5 t/s | 0.93 s · 122.2 t/s |
+| 199,989 tokens: TTFT (lectura) y decode | 67.9 s · 92.6 t/s; sin razonar, 67.8 s · 87.6 t/s | — |
+| Memoria anónima del contenedor, pico | 37.0 GiB | 35.6 GiB |
+| Gráfica libre mínima con el motor vivo | 1,002 MiB | 859 MiB |
+
+La segunda lectura larga no reutilizó la caché de la primera (`cached_tokens` 0, el mismo TTFT). La 0.2.13 lee el
+volumen después de que lo tocara la 0.2.20: volver atrás no exige preparar nada.
+
+Medido antes con la 0.2.13:
 
 | | En reposo, recién cargado | Con 224,290 tokens de entrada |
 |---|---|---|
@@ -47,7 +80,8 @@ La preparación del pack necesita red y se hace a mano, una vez (`strata.sh prep
 
 ## El borrador MTP
 
-Por defecto, sin borrador: DFlash2 no corre con el pack Q2_0 y la 0.2.13 no baja la capa MTP. Con MTP, el decode
+Por defecto, sin borrador (acta de las eliminatorias, 2026-11-17): DFlash2 no corre con el pack Q2_0 y la capa MTP
+se trae preparada. Con MTP, medido con la 0.2.13, el decode
 sube entre un 16 y un 41 % (85 → 106 t/s a 8K sin razonar), con el mismo prefill y 847 MiB libres. La aceptación se
 midió con prosa sintética; con código puede ser otra. La capa (unos 6.5 GB) entra una vez, sin red, con
 `strata.sh importar-mtp <carpeta>`, y se activa con `STRATA_BORRADOR=mtp`, o con la palabra `borrador=mtp` dentro de
@@ -59,6 +93,6 @@ Descartado, medido: la 0.2.15 (sin imagen publicada y más lenta con MTP), los c
 ## Órdenes
 
 ```bash
-bash integrations/ariz/strata.sh despertar        # carga el modelo si dormía y dice el contexto
+bash integrations/ariz/strata.sh despertar        # carga el modelo si dormía; dice el contexto y lo montado
 systemctl --user stop ariz-strata.service         # lo descarga ya; el socket sigue escuchando
 ```

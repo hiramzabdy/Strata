@@ -9,7 +9,7 @@
 #
 #   bash integrations/ariz/strata.sh preparar    # sólo la primera vez y a mano: prepara el pack (con red, sin puertos)
 #   bash integrations/ariz/strata.sh importar-mtp DIR   # una vez y a mano: copia la capa MTP ya preparada (sin red)
-#   bash integrations/ariz/strata.sh despertar   # carga el modelo si dormía y espera su respuesta; dice el contexto
+#   bash integrations/ariz/strata.sh despertar   # carga el modelo si dormía y espera su respuesta; dice qué sirve
 #   bash integrations/ariz/strata.sh parar       # para el contenedor (el servicio lo hace solo en reposo)
 #   bash integrations/ariz/strata.sh borrar      # además borra imagen, red y datos
 #   motor | puente                     # los usa ariz-strata.service; no se llaman a mano
@@ -17,64 +17,52 @@
 # Requisito previo, una vez y con sudo: NVIDIA Container Toolkit.
 #
 # Qué aísla (lo fija integrations/ariz/test_strata_sh.py):
-#   - imagen fijada por digest (0.2.13-cuda13, publicada en ghcr.io por el repositorio Niko1221/Strata);
-#   - el modelo se monta en SÓLO LECTURA; la carpeta personal no se monta; sólo se escribe en
-#     $HOME/.local/share/ariz/strata-datos (el «pack» que prepara Strata, unos 35 GB, y su capa MTP);
-#   - sin capacidades de Linux, sin escalar privilegios, con tope de procesos y de memoria (46 GB: deja
+#   - imagen fijada por digest (0.2.20-cuda13, publicada en ghcr.io por el repositorio Niko1221/Strata);
+#   - un solo modelo, Q2_0, montado en SÓLO LECTURA; la carpeta personal no se monta; sólo se escribe en
+#     $HOME/.local/share/ariz/strata-datos (el «pack» que prepara Strata, unos 38 GB, y su capa MTP);
+#   - sin capacidades de Linux, sin escalar privilegios, con tope de procesos y de memoria (46 GB sin swap: deja
 #     siempre 16 GB al sistema) y 768 MiB de gráfica libres de verdad, como recomienda Strata (aviso #2065):
 #     Strata aplica su reserva al planear la caché de expertos y lo que asigna después se come parte, así que
 #     RESERVA_MIB va por encima de 768 lo justo para que nvidia-smi marque 768 libres (integrations/ariz/README.md);
 #   - «preparar»: con red, porque Strata baja de huggingface.co lo que le falte para el pack; ningún puerto se
-#     publica, al terminar se para, y el servicio nunca la hace. La 0.2.13 no baja la capa MTP: se trae ya
-#     preparada (una carpeta Strata-data/mtp) con «importar-mtp», sin red (integrations/ariz/README.md);
+#     publica, al terminar se para, y el servicio nunca la hace. La capa MTP se trae ya preparada (una carpeta
+#     Strata-data/mtp) con «importar-mtp», sin red (integrations/ariz/README.md);
 #   - servir: en una red interna de Docker sin salida a internet; sólo esta PC llega a su IP, y el único
 #     puerto del anfitrión es el loopback del socket, con llave (Authorization: Bearer).
 set -euo pipefail
 
-IMAGEN=${STRATA_IMAGEN:-ghcr.io/niko1221/strata@sha256:b6e1876515d5663047a7cd8dfee5223c8b2d117710eb2a9c285a433fb6e4a703}
-# Otra imagen sólo para medir (banco de eliminatorias), y siempre de Niko1221/Strata por digest.
+IMAGEN=${STRATA_IMAGEN:-ghcr.io/niko1221/strata@sha256:ca61966471c97478f02a519386bdae1636c853705baffc413a6a4d92f82718d7}
+# Otra imagen sólo para medir o para volver atrás, y siempre de Niko1221/Strata por digest.
 [[ $IMAGEN =~ ^ghcr\.io/niko1221/strata@sha256:[0-9a-f]{64}$ ]] || { echo "STRATA_IMAGEN no fijada por digest: $IMAGEN" >&2; exit 2; }
-MODELO=${MODELO_DIR:-$HOME/.local/share/ariz/modelos/qwen3.8-flash-next-gsq-rco-q2_0}
-# La cuantización que Strata lee en MODELO (su variable MODEL). Se puede cambiar para probar otra
-# (STRATA_MODEL=IQ3_XXS con su MODELO_DIR) sin tocar el servicio, que sirve siempre la de por defecto.
-# Unos pesos distintos con la misma cuantización (IQ2_XS oficial y abliterated) se piden con un sufijo:
-# STRATA_MODEL=IQ2_XS.abliterated-sc117. Strata sólo ve IQ2_XS, pero el sufijo les da otro volumen de datos
-# (su pack y sus ajustes, strata-datos-<sufijo>) y otra marca: Strata guarda el pack por cuantización
-# (packs/iq2_xs), y sin esto el segundo serviría el pack del primero sin que nadie lo notara.
-VARIANTE=${STRATA_MODEL:-Q2_0}
-[[ $VARIANTE =~ ^[A-Za-z0-9_]+(\.[a-z0-9-]+)?$ ]] || { echo "STRATA_MODEL no válido: $VARIANTE" >&2; exit 2; }
-CUANT=${VARIANTE%%.*}
-SUFIJO=""; [[ $VARIANTE == *.* ]] && SUFIJO=${VARIANTE#*.}
-DATOS_BASE=$HOME/.local/share/ariz/strata-datos
-DATOS=$DATOS_BASE${SUFIJO:+-$SUFIJO}
-# Cada cuantización tiene su pack y por eso su marca de preparado; la de Q2_0 conserva el nombre de siempre.
-# La marca vive en el volumen de siempre (quien la busca, la busca ahí); con sufijo hay otra dentro de su volumen.
-if [[ $VARIANTE == Q2_0 ]]; then PREPARADO=$DATOS_BASE/.preparado; else PREPARADO=$DATOS_BASE/.preparado-$VARIANTE; fi
-PREPARADO_PROPIO=$DATOS/.preparado-$VARIANTE
+# Un solo modelo (2026-11-23): las demás variantes se borraron y su elección por el entorno del gestor de systemd
+# era invisible desde fuera (/v1/models daba el mismo nombre para todas). Si una variable de entonces quedó en el
+# entorno, se avisa y no se usa.
+for _v in STRATA_MODEL MODELO_DIR STRATA_FAMILIA STRATA_MEMORIA; do
+  [[ -z ${!_v:-} ]] || echo "aviso: $_v=${!_v} ya no se usa: Strata sirve sólo Q2_0 (systemctl --user unset-environment $_v)" >&2
+done
+MODELO=$HOME/.local/share/ariz/modelos/qwen3.8-flash-next-gsq-rco-q2_0
+DATOS=$HOME/.local/share/ariz/strata-datos
+PREPARADO=$DATOS/.preparado
 # La copia de la llave para los clientes (Pixel exige un fichero 600); la del contenedor es 644 porque su
 # root no tiene CAP_DAC_OVERRIDE y no leería un fichero ajeno con 600.
 LLAVE_CLIENTE=$HOME/.config/ariz/llaves/strata.key
 RED=strata-sin-red
 NOMBRE=strata-banco
-MEMORIA=${STRATA_MEMORIA:-46g}
-# 52g sólo lo pide el brazo IQ3_S residente de las eliminatorias, con la máquina descargada.
-[[ $MEMORIA == 46g || $MEMORIA == 52g ]] || { echo "STRATA_MEMORIA sólo 46g o 52g: $MEMORIA" >&2; exit 2; }
-# La familia que Strata lee (FAMILY): qwen; coder para Flash Next Coder.
-FAMILIA=${STRATA_FAMILIA:-qwen}
-[[ $FAMILIA =~ ^[a-z0-9_-]+$ ]] || { echo "STRATA_FAMILIA no válida: $FAMILIA" >&2; exit 2; }
+MEMORIA=46g   # 62 GB de la PC menos los 16 del sistema, sin swap
 # 262,144 = el contexto nativo de Flash Next, el peldaño nativo-262k de Pixel.
 CONTEXTO=${STRATA_CONTEXTO:-262144}
+[[ $CONTEXTO =~ ^[0-9]+$ ]] || { echo "STRATA_CONTEXTO no es un número: $CONTEXTO" >&2; exit 2; }
 PUERTO=${STRATA_PUERTO:-8081}
 REPOSO=${STRATA_REPOSO:-5min}   # el modelo reside 5 minutos sin uso
 CARGA_S=${STRATA_CARGA_S:-1200}   # lo que se espera a que el motor responda al cargar
 RESERVA_MIB=${STRATA_RESERVA_MIB:-1152}   # la que se pide a Strata para que queden 768 MiB libres
 # El borrador que adivina tokens y el modelo comprueba (drafting de Strata). mtp: la capa MTP del modelo, en
 # $DATOS/Strata-data/mtp; con Q2_0 a 262,144 da decode +16 a +41 %, el mismo prefill y 847 MiB libres
-# (integrations/ariz/README.md). off, el de por defecto y el del servicio: sin borrador, hasta que lo decida la cola de
-# eliminatorias. DFlash2 no corre con este pack («needs a native pack»). Sin la capa, Strata arranca igual, sin
-# borrador, y `motor` lo avisa. También se pide con la palabra `borrador=mtp|off` dentro de STRATA_SET, que manda
-# sobre la variable y no llega a Strata: así un brazo de la cola, que sólo pasa STRATA_SET, lo activa sólo para él,
-# y la carga siguiente sin la palabra vuelve el preset a off.
+# (integrations/ariz/README.md). off, el de por defecto y el del servicio: sin borrador (acta de las eliminatorias,
+# 2026-11-17). DFlash2 no corre con este pack («needs a native pack»). Sin la capa, Strata arranca igual, sin
+# borrador, y `poner_borrador` lo avisa. También se pide con la palabra `borrador=mtp|off` dentro de STRATA_SET, que
+# manda sobre la variable y no llega a Strata: así una medida que sólo pasa STRATA_SET lo activa sólo para ella, y la
+# carga siguiente sin la palabra vuelve el preset a off.
 SET=${STRATA_SET:-vram-reserve-mib=$RESERVA_MIB}
 BORRADOR=${STRATA_BORRADOR:-off}
 read -ra _palabras <<< "$SET"; _resto=()
@@ -88,32 +76,47 @@ comun=(--gpus all --ulimit memlock=-1:-1 --shm-size 2g --stop-timeout 120
        --cap-drop ALL --security-opt no-new-privileges --pids-limit 4096
        --memory "$MEMORIA" --memory-swap "$MEMORIA"
        -v "$MODELO":/models:ro -v "$DATOS":/data
-       -e MODEL_PATH=/models -e FAMILY="$FAMILIA" -e MODEL="$CUANT" -e CONTEXT="$CONTEXTO" -e PARALLEL=1
+       -e MODEL_PATH=/models -e FAMILY=qwen -e MODEL=Q2_0 -e CONTEXT="$CONTEXTO" -e PARALLEL=1
        -e API_KEY_FILE=/data/api_key -e TUNE=skip
        -e STRATA_SET="$SET")
 
 # Espera a que `url` responda /models con un modelo cargado (el criterio del healthcheck de la imagen, sin
-# su intervalo de 30 s). Imprime los segundos y el n_ctx. La llave no pasa por la línea de órdenes.
+# su intervalo de 30 s). Imprime los segundos y el n_ctx. La llave no pasa por la línea de órdenes y se relee
+# en cada intento: quien despierta puede leer la copia del cliente antes de que `motor` la reinstale desde el
+# volumen, y entonces todo era 401 en silencio hasta vencer el plazo (1,200 s, banco del 2026-11-17). Tres 401
+# seguidos son un fallo claro, no un plazo vencido.
 esperar_modelos() {  # url llave plazo_s [contenedor que debe seguir vivo]
   python3 - "$@" <<'PY'
-import json, subprocess, sys, time, urllib.request
-url, llave, plazo = sys.argv[1], open(sys.argv[2]).read().strip(), float(sys.argv[3])
+import json, subprocess, sys, time, urllib.error, urllib.request
+url, fichero, plazo = sys.argv[1], sys.argv[2], float(sys.argv[3])
 vivo = sys.argv[4] if len(sys.argv) > 4 else None
-t0 = time.monotonic()
+t0, rechazos = time.monotonic(), 0
 while True:
     restante = plazo - (time.monotonic() - t0)
     if restante <= 0:
         sys.exit(f'Strata no respondió en {plazo:.0f} s')
     try:
-        pet = urllib.request.Request(url + '/models', headers={'Authorization': 'Bearer ' + llave})
+        # Sin la copia del cliente (la primera vez, o borrada) se llama igual: la conexión es la que levanta el
+        # servicio, y `motor` la deja escrita antes de cargar. Esperarla aquí sería esperar para siempre.
+        try:
+            with open(fichero) as f:
+                llave = f.read().strip()
+        except FileNotFoundError:
+            llave = ''
+        pet = urllib.request.Request(url + '/models', headers={'Authorization': 'Bearer ' + llave} if llave else {})
         with urllib.request.urlopen(pet, timeout=restante if vivo is None else 5) as r:
             datos = json.load(r).get('data') or []
         if datos:
             n = (datos[0].get('meta') or {}).get('n_ctx')
             print(f'Strata responde en {time.monotonic() - t0:.1f} s; contexto {n}')
             sys.exit(0)
+        rechazos = 0
+    except urllib.error.HTTPError as e:
+        rechazos = rechazos + 1 if e.code == 401 and llave else 0
+        if rechazos >= 3:
+            sys.exit(f'Strata rechaza la llave de {fichero} (401): no es la del volumen que sirve')
     except Exception:
-        pass
+        rechazos = 0
     if vivo is not None:
         e = subprocess.run(['docker', 'inspect', '-f', '{{.State.Running}}', vivo], capture_output=True, text=True)
         if e.stdout.strip() != 'true':
@@ -141,20 +144,7 @@ if b == "mtp" and not os.path.isdir("/data/Strata-data/mtp/rt"):
 ' "$BORRADOR"
 }
 
-# La carpeta del modelo tiene que ser la de esa variante: qwen3.8-flash-next-gsq-rco-[<familia>-][<sufijo>-]<cuant>.
-# Así un MODELO_DIR equivocado no puede cargar otros pesos con el pack (o la marca) de una variante.
-carpeta_esperada() {
-  local f=""; [[ $FAMILIA != qwen ]] && f="$FAMILIA-"
-  echo "qwen3.8-flash-next-gsq-rco-$f${SUFIJO:+$SUFIJO-}${CUANT,,}"
-}
-modelo_casa() {
-  local real; real=$(basename "$(readlink -f "$MODELO")")
-  [[ $real == "$(carpeta_esperada)" ]] || {
-    echo "MODELO_DIR ($real) no es la carpeta de $VARIANTE con familia $FAMILIA ($(carpeta_esperada)): pesos y pack no casarían" >&2; exit 2; }
-}
-
 comprobar() {
-  modelo_casa
   ls "$MODELO"/*-00002-of-00002.gguf >/dev/null    # el modelo tiene que estar entero
   [[ $(docker info 2>/dev/null) == *nvidia* ]] || { echo "Falta NVIDIA Container Toolkit" >&2; exit 1; }
   mkdir -p "$DATOS"; chmod 777 "$DATOS"   # la escribe el usuario del contenedor, cuyo uid no es el tuyo
@@ -173,7 +163,7 @@ case "${1:-}" in
     rmdir "$DATOS"; rm -f "$LLAVE_CLIENTE"; echo "Strata borrado: imagen, red y $DATOS" ;;
 
   preparar)   # fase 1, a mano: la única con red
-    [[ -f $PREPARADO && -f $PREPARADO_PROPIO ]] && { echo "Ya preparado ($PREPARADO)."; exit 0; }
+    [[ -f $PREPARADO ]] && { echo "Ya preparado ($PREPARADO)."; exit 0; }
     systemctl --user stop ariz-strata.service 2>/dev/null || true
     comprobar; parar
     echo "Preparando (con red, sin puertos). Puede tardar; progreso: docker logs -f $NOMBRE"
@@ -185,12 +175,11 @@ case "${1:-}" in
       sleep 5
     done
     [[ $e == "healthy true" ]] || { echo "La preparación no terminó en 90 minutos." >&2; parar; exit 1; }
-    touch "$PREPARADO_PROPIO" "$PREPARADO"; parar; echo "Preparado. El servicio ya puede servirlo." ;;
+    touch "$PREPARADO"; parar; echo "Preparado. El servicio ya puede servirlo." ;;
 
   motor)   # ExecStartPre de ariz-strata.service: sirve sin red y espera a que responda
     comprobar
-    [[ -f $PREPARADO ]] || { echo "Strata ($VARIANTE) sin preparar: 'bash $0 preparar', a mano (necesita red)." >&2; exit 1; }
-    [[ -z $SUFIJO || -f $PREPARADO_PROPIO ]] || { echo "Strata ($VARIANTE): falta $PREPARADO_PROPIO en su volumen; 'bash $0 preparar'." >&2; exit 1; }
+    [[ -f $PREPARADO ]] || { echo "Strata sin preparar: 'bash $0 preparar', a mano (necesita red)." >&2; exit 1; }
     install -d -m 700 "$(dirname "$LLAVE_CLIENTE")"
     install -m 600 "$DATOS/api_key" "$LLAVE_CLIENTE"
     parar
@@ -231,12 +220,13 @@ case "${1:-}" in
 
   despertar)   # desde fuera, como un cliente: la primera petición carga el modelo
     esperar_modelos "http://127.0.0.1:$PUERTO/v1" "$LLAVE_CLIENTE" "$CARGA_S"
-    # Qué pesos y qué volumen sirve de verdad (lo anota quien despierta: la cola de eliminatorias, en su estado).
+    # Qué sirve de verdad: la imagen, los pesos y el volumen montados (lo anota quien despierta).
+    i=$(docker inspect -f '{{.Config.Image}}' "$NOMBRE" 2>/dev/null || true)
     m=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/models"}}{{.Source}}{{end}}{{end}}' "$NOMBRE" 2>/dev/null || true)
     d=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' "$NOMBRE" 2>/dev/null || true)
     if [[ -n $m ]]; then
       f=$( (cd "$m" 2>/dev/null && stat -L -c '%n %s %i' -- *.gguf 2>/dev/null | tr '\n' ';') || true)
-      echo "montado: /models=$m ($f) /data=$d"
+      echo "montado: imagen=$i /models=$m ($f) /data=$d"
     fi ;;
 
   *) echo "uso: $0 {preparar|importar-mtp DIR|despertar|parar|borrar|motor|puente}" >&2; exit 2 ;;
