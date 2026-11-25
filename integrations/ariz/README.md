@@ -106,5 +106,5 @@ Tres órdenes, de la más barata a la que toca la gráfica:
   red y sin bajar nada (unos 25 min). Deja fuera once pruebas que dependen de lo que la imagen no trae (git, lspci,
   señales a procesos de fuera, un motor ya instalado y cambiar dueños sin CAP_CHOWN); la lista y su porqué están en el script.
 - `bash integrations/ariz/humo.sh [N]`: el modelo real. Toma el cerrojo de la gráfica, para el servicio vivo y lo
-  devuelve al salir, carga en frío con este lanzador y hace N llamadas (20 por defecto) con una herramienta. Pasa
-  con la carga en menos de 60 s y todas las llamadas bien formadas.
+  devuelve al salir, carga en frío con este lanzador y hace N llamadas (20 por defecto) con la herramienta obligada y
+  N con `auto`. Pasa con la carga en menos de 60 s y las N obligadas bien formadas; las de `auto` sólo se cuentan.
