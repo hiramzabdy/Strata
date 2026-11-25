@@ -241,6 +241,23 @@ class DespertarRelee(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(vistas[0], "")
 
+    def test_sin_copia_y_con_el_servicio_despierto_falla_pronto(self):
+        """C1 de la revisión de Codex (2026-11-24): sin la copia y con el servicio ya despierto, `motor` no vuelve a
+        correr y nadie la repone; antes se hacían 1,200 peticiones sin llave hasta vencer el plazo."""
+        with tempfile.TemporaryDirectory() as t:
+            inicio = time.monotonic()
+            r = self.esperar(lambda k, n: 401, Path(t) / "no-esta", plazo=30)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("no hay copia", r.stderr)
+            self.assertNotIn("no respondió", r.stderr)
+            self.assertLess(time.monotonic() - inicio, 15)
+
+    def test_despertar_repone_la_copia_desde_el_volumen(self):
+        t = SCRIPT.read_text()
+        despertar = t[t.index("  despertar)"):t.index(";;", t.index("  despertar)"))]
+        i = despertar.index('install -m 600 "$DATOS/api_key" "$LLAVE_CLIENTE"')
+        self.assertLess(i, despertar.index("esperar_modelos"))
+
     def test_un_error_pasajero_del_servidor_no_corta_la_espera(self):
         """Mientras carga, el motor puede dar 503 o cortar: se sigue esperando; un 401 suelto no suma tres."""
         with tempfile.TemporaryDirectory() as t:
@@ -272,3 +289,40 @@ class EnReposo(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LaRutaFijaEsDeQ2_0(unittest.TestCase):
+    """C2 de la revisión de Codex (2026-11-24): la ruta fija aceptaba un enlace a otra carpeta de pesos, y el motor
+    habría servido otro modelo con el nombre de Q2_0. `comprobar` corre aquí con Docker y openssl de mentira."""
+
+    def comprobar(self, destino: str, parte: str) -> subprocess.CompletedProcess:
+        with tempfile.TemporaryDirectory() as t:
+            casa = Path(t)
+            real = casa / "ssd" / destino
+            real.mkdir(parents=True)
+            (real / parte).touch()
+            enlace = casa / ".local/share/ariz/modelos/qwen3.8-flash-next-gsq-rco-q2_0"
+            enlace.parent.mkdir(parents=True)
+            enlace.symlink_to(real)
+            texto = SCRIPT.read_text()
+            cuerpo = texto[:texto.index('case "${1:-}" in')]
+            dobles = ("docker() { case \"$1 ${2:-}\" in 'info ') echo nvidia ;; 'network inspect') echo true ;; "
+                      "*) return 0 ;; esac; }\nopenssl() { echo llave-de-prueba; }\n")
+            return subprocess.run(["/bin/bash", "-c", dobles + cuerpo + "\ncomprobar && echo pasa\n"],
+                                  env={"HOME": str(casa), "PATH": "/usr/bin:/bin"},
+                                  capture_output=True, text=True, timeout=20)
+
+    def test_un_enlace_a_otra_carpeta_no_pasa(self):
+        r = self.comprobar("otra-cuantizacion", "Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00002-of-00002.gguf")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("no son los pesos de Q2_0", r.stderr)
+
+    def test_la_carpeta_de_q2_0_con_otras_partes_no_pasa(self):
+        r = self.comprobar("qwen3.8-flash-next-gsq-rco-q2_0", "fixture-00002-of-00002.gguf")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("no está entero", r.stderr)
+
+    def test_la_carpeta_de_q2_0_entera_pasa(self):
+        r = self.comprobar("qwen3.8-flash-next-gsq-rco-q2_0", "Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00002-of-00002.gguf")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("pasa", r.stdout)

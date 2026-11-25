@@ -112,7 +112,11 @@ while True:
             sys.exit(0)
         rechazos = 0
     except urllib.error.HTTPError as e:
-        rechazos = rechazos + 1 if e.code == 401 and llave else 0
+        # Un 401 sin llave también cuenta: si el servicio ya estaba despierto, `motor` no vuelve a correr y la
+        # copia no aparece sola (revisión de Codex del 2026-11-24, C1: 1,200 intentos sin llave y 20 min de espera).
+        rechazos = rechazos + 1 if e.code == 401 else 0
+        if rechazos >= 3 and not llave:
+            sys.exit(f'Strata pide llave y no hay copia en {fichero} (401): el servicio ya estaba despierto')
         if rechazos >= 3:
             sys.exit(f'Strata rechaza la llave de {fichero} (401): no es la del volumen que sirve')
     except Exception:
@@ -144,8 +148,18 @@ if b == "mtp" and not os.path.isdir("/data/Strata-data/mtp/rt"):
 ' "$BORRADOR"
 }
 
+# El enlace fijo tiene que llevar a la carpeta de Q2_0 y a sus dos partes por su nombre: un enlace a otros pesos
+# cargaría otro modelo bajo el nombre de Q2_0 y las medidas serían de otro (revisión de Codex del 2026-11-24, C2).
+CARPETA_Q2_0=qwen3.8-flash-next-gsq-rco-q2_0
+PARTE_Q2_0=Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00002-of-00002.gguf
+modelo_casa() {
+  local real; real=$(basename "$(readlink -f "$MODELO")")
+  [[ $real == "$CARPETA_Q2_0" ]] || { echo "$MODELO lleva a $real, no a $CARPETA_Q2_0: no son los pesos de Q2_0" >&2; exit 2; }
+  [[ -f $MODELO/$PARTE_Q2_0 ]] || { echo "$MODELO no tiene $PARTE_Q2_0: el modelo no está entero" >&2; exit 2; }
+}
+
 comprobar() {
-  ls "$MODELO"/*-00002-of-00002.gguf >/dev/null    # el modelo tiene que estar entero
+  modelo_casa
   [[ $(docker info 2>/dev/null) == *nvidia* ]] || { echo "Falta NVIDIA Container Toolkit" >&2; exit 1; }
   mkdir -p "$DATOS"; chmod 777 "$DATOS"   # la escribe el usuario del contenedor, cuyo uid no es el tuyo
   [[ -s $DATOS/api_key ]] || { openssl rand -hex 24 > "$DATOS/api_key"; chmod 644 "$DATOS/api_key"; }
@@ -219,6 +233,11 @@ case "${1:-}" in
     echo "Capa MTP importada; la usa la carga con STRATA_BORRADOR=mtp (por defecto, off, no se usa)." ;;
 
   despertar)   # desde fuera, como un cliente: la primera petición carga el modelo
+    # Sin la copia del cliente y con el volumen ya preparado, se repone como hace `motor`: si el servicio ya
+    # estaba despierto, `motor` no vuelve a correr (C1).
+    if [[ ! -s $LLAVE_CLIENTE && -s $DATOS/api_key ]]; then
+      install -d -m 700 "$(dirname "$LLAVE_CLIENTE")"; install -m 600 "$DATOS/api_key" "$LLAVE_CLIENTE"
+    fi
     esperar_modelos "http://127.0.0.1:$PUERTO/v1" "$LLAVE_CLIENTE" "$CARGA_S"
     # Qué sirve de verdad: la imagen, los pesos y el volumen montados (lo anota quien despierta).
     i=$(docker inspect -f '{{.Config.Image}}' "$NOMBRE" 2>/dev/null || true)
