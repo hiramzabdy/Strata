@@ -103,8 +103,8 @@ Tres órdenes, de la más barata a la que toca la gráfica:
 
 - `python3 -m unittest integrations/ariz/test_strata_sh.py`: el lanzador, sin red ni Docker (segundos).
 - `bash integrations/ariz/bateria_terminal.sh`: la batería de Terminal de upstream dentro de la imagen fijada, sin
-  red y sin bajar nada (unos 25 min). Deja fuera diez pruebas que dependen de lo que la imagen no trae (git, lspci,
-  señales a procesos de fuera y un motor ya instalado); la lista y su porqué están en el script.
+  red y sin bajar nada (unos 25 min). Deja fuera once pruebas que dependen de lo que la imagen no trae (git, lspci,
+  señales a procesos de fuera, un motor ya instalado y cambiar dueños sin CAP_CHOWN); la lista y su porqué están en el script.
 - `bash integrations/ariz/humo.sh [N]`: el modelo real. Toma el cerrojo de la gráfica, para el servicio vivo y lo
   devuelve al salir, carga en frío con este lanzador y hace N llamadas (20 por defecto) con una herramienta. Pasa
   con la carga en menos de 60 s y todas las llamadas bien formadas.

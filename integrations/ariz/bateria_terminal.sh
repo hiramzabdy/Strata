@@ -9,10 +9,12 @@ set -euo pipefail
 AQUI=$(cd "$(dirname "$0")/../.." && pwd)
 IMAGEN=$(sed -n 's/^IMAGEN=\${STRATA_IMAGEN:-\(ghcr[^}]*\)}$/\1/p' "$AQUI/integrations/ariz/strata.sh")
 [[ $IMAGEN =~ ^ghcr\.io/niko1221/strata@sha256:[0-9a-f]{64}$ ]] || { echo "no encuentro la imagen fijada" >&2; exit 2; }
-# Diez pruebas dependen de lo que la imagen no trae o no deja, no del código (2026-11-25, comprobado una a una):
+# Once pruebas dependen de lo que la imagen no trae o no deja, no del código (2026-11-25, comprobado una a una):
 # git (los controles antiguos se leen de la historia), lspci (las tarjetas), señales a procesos de fuera del
-# contenedor (huérfanos y matar al dueño) y un motor ya instalado en la imagen (el selector supone que no lo hay).
+# contenedor (huérfanos y matar al dueño), un motor ya instalado en la imagen (el selector supone que no lo hay) y
+# cambiar el dueño de ficheros sin CAP_CHOWN. Correr como el usuario del anfitrión no sirve: la imagen deja /data a root.
 FUERA_DE_LA_IMAGEN=(
+  tests/terminal/test_docker_files.py::Scripts::test_build_script_exits_zero_after_assembling_a_context
   tests/terminal/test_feed_models.py::OlderControls::test_control_0211_ignores_the_member
   tests/terminal/test_shape_engine.py::OlderControls::test_control_0211_ignores_the_new_members
   tests/terminal/test_shape_engine.py::OlderControls::test_the_control_before_this_one_reads_the_feed_and_does_not_offer_the_model
@@ -42,7 +44,7 @@ for nombre in ("pytest", "_pytest", "pluggy", "iniconfig", "packaging", "py"):
 print("pytest", importlib.import_module("pytest").__version__)
 PY
 docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges --pids-limit 4096 \
-  --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp:exec --tmpfs /home/t:uid=$(id -u) -e HOME=/home/t -e PYTHONDONTWRITEBYTECODE=1 \
+  --read-only --tmpfs /tmp:exec --tmpfs /home/t -e HOME=/home/t -e PYTHONDONTWRITEBYTECODE=1 \
   -e PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 -e PYTHONPATH=/pp \
   -v "$AQUI":/src:ro -v "$TMP/pp":/pp:ro -w /src/terminal \
   --entrypoint /opt/strata/terminal/python/bin/python3 "$IMAGEN" -m pytest -q -p no:cacheprovider "$@"
