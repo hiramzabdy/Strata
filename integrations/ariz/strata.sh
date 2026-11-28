@@ -316,6 +316,12 @@ comprobar() {
 case "${1:-}" in
   elegir)
     [[ $# == 2 && $2 =~ ^[A-Z0-9_]+(\.[a-z0-9-]+)?$ ]] || { echo "uso: $0 elegir <VARIANTE>" >&2; exit 2; }
+    # Un cerrojo serializa `elegir` entero (escribir, despertar y, si falla, deshacer): sin él, la vuelta atrás de un
+    # despertar fallido pisaba la elección de otro `elegir` ya confirmada (revisión de Codex del 2026-11-28, C1). Se
+    # suelta al salir el proceso; el despertar hijo no lo hereda (9>&-). La espera cubre una carga entera.
+    mkdir -p -- "$(dirname -- "$ELEGIDO")"
+    exec 9>>"$ELEGIDO.lock"
+    flock -w "$((CARGA_S + 60))" 9 || { echo "Otro 'elegir' no terminó a tiempo: no se cambia el elegido." >&2; exit 1; }
     FAMILIA=qwen
     variante_de_carga "$2"
     MODELO=$HOME/$MODELOS_BASE/$(carpeta_esperada)
@@ -356,7 +362,7 @@ PY
     estado=$(systemctl --user show ariz-strata.service --property=ActiveState --value 2>/dev/null) || estado=desconocido
     case $estado in
       inactive|failed)
-        if ! bash "$0" despertar; then
+        if ! bash "$0" despertar 9>&-; then
           if [[ -n $previo ]]; then mv -f -- "$previo" "$ELEGIDO"; else rm -f -- "$ELEGIDO"; fi
           echo "El despertar con $VARIANTE falló: queda el elegido anterior ($(bash "$0" elegido 2>&1))." >&2; exit 1
         fi ;;

@@ -296,6 +296,33 @@ class ModeloElegido(unittest.TestCase):
         self.assertEqual(self.elegido.read_text(), previo)   # con vivo previo, vuelve el mismo
         self.assertEqual(list(self.elegido.parent.glob("*previo*")), [])
 
+    def test_dos_elegir_cruzados_no_se_pisan_si_el_primero_falla_al_despertar(self):
+        # Revisión de Codex del 2026-11-28, C1: la vuelta atrás del primero retiraba la elección ya confirmada del segundo.
+        self.preparar_iq3_xxs()
+        pesos = self.pesos.with_name("qwen3.8-flash-next-gsq-rco-iq2_xs")
+        pesos.mkdir()
+        for fragmento in ("x-00001-of-00002.gguf", "x-00002-of-00002.gguf"):
+            (pesos / fragmento).write_text("peso")
+        (self.datos / ".preparado-IQ2_XS").touch()
+        pack = self.pack.with_name("iq2_xs")
+        pack.mkdir()
+        for fichero in ("dense.bin", "experts.bin", "index.txt"):
+            (pack / fichero).write_text("pack")
+        fallo = {**self.env, "SYSTEMCTL_ESTADO": "inactive", "STRATA_PUERTO": "1", "STRATA_CARGA_S": "3"}
+        with subprocess.Popen(["bash", str(self.script), "elegir", "IQ3_XXS"], env=fallo, text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as primero:
+            limite = time.monotonic() + 3
+            while not self.elegido.is_file() and time.monotonic() < limite:
+                time.sleep(0.01)
+            self.assertIn("IQ3_XXS", self.elegido.read_text())   # el primero escribió y espera su despertar
+            segundo = subprocess.run(["bash", str(self.script), "elegir", "IQ2_XS"], env={**self.env, "SYSTEMCTL_ESTADO": "active"},
+                                     capture_output=True, text=True, timeout=20)
+            primero.communicate(timeout=20)
+        self.assertEqual(primero.returncode, 1)
+        self.assertEqual(segundo.returncode, 0, segundo.stdout + segundo.stderr)
+        self.assertIn("IQ2_XS", self.elegido.read_text())   # la confirmada sigue viva tras el fallo del primero
+        self.assertIn("IQ2_XS", self.ejecutar("elegido").stdout)
+
     def test_una_carpeta_no_valida_sale_con_mensaje_y_codigo_1(self):
         for carpeta in ("5", "[a, b]", "null", "/etc", ".local/share/ariz/modelos/../../x", "modelos/otra", ".local/share/ariz/modelos"):
             self.fabrica.write_text(f"variante: Q2_0\ncarpeta: {carpeta}\n")
