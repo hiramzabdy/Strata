@@ -1,0 +1,173 @@
+ficha: encargo:strata/2026-11-27-perfil-personal-y-strata-por-defecto
+commit: 2eea1de094bce40856562908e43b89a8899022c2
+base: d6143d520a3fa568008e4a59c0548a688550d452
+nucleo: 1d7f75ff1311f28a7b3c48224bc14170e6dbd8ed
+revisor:
+  modelo: gpt-6.2-sol
+  esfuerzo: alto
+  sesion: codex-2026-11-28-2b60b623
+empezado: '2026-11-28T09:39:04Z'
+terminado: '2026-11-28T09:45:07Z'
+recibo_verificacion: Sin recibo local para este commit. El sello vigente pasa la validación del núcleo congelado y sus cuatro órdenes coinciden.
+verificacion:
+- comando: python3 -m pytest -q integrations/ariz/test_strata_sh.py
+  codigo: 0
+  salida: 34 passed in 25.84s. Incluye la regresión de las dos elecciones, el contrato de Pixel y la unidad del núcleo congelado.
+- comando: bash integrations/ariz/strata.sh elegido
+  codigo: 0
+  salida: Q2_0 y la carpeta de pesos qwen3.8-flash-next-gsq-rco-q2_0 dentro de la casa aislada.
+- comando: python3 -B -m pytest -q integrations/ariz/test_hermes_compactacion.py
+  codigo: 0
+  salida: 3 passed in 0.82s. Perfil temporal, Hermes Agent 31a161a6d2b9169dddf6633c096fe038e6925d0f y resumen simulado.
+- comando: python3 -B -m unittest discover -s "$ARIZ_RAIZ/ariz-core/tests" -p test_hermes.py
+  codigo: 0
+  salida: Ran 29 tests in 21.421s, OK. El conjunto emitió ResourceWarning por sockets de prueba sin cerrar.
+veredicto: no pasa
+interpretacion_sello: >-
+  El alcance sellado exige «salida máxima 32,768» en la carga de Strata y la ficha asigna por separado ese máximo al perfil
+  personal de Hermes. El README describe con precisión el valor por defecto del servidor. La aclaración documental no modifica
+  el alcance aprobado. El caso sintético de C2 reproduce que un cliente directo excede el máximo acordado.
+hallazgos:
+- id: C2
+  severidad: ALTA
+  titulo: El servidor acepta solicitudes que superan el máximo sellado de 32,768 tokens
+  donde: integrations/ariz/strata.sh:239
+  evidencia: >-
+    El lanzador verifica defaults.max_tokens. En el servidor del árbol entregado, un RecordingEngine con ventana de 262,144
+    recibió 32,768 al omitir el máximo y 40,000 al pedirlo, tanto con max_tokens como con max_completion_tokens.
+    Las tres llamadas devolvieron HTTP 200. with_shared sólo rellena campos omitidos (terminal/serve/server.py:4903).
+    La comprobación del lanzador puede pasar y un cliente directo aún puede pedir un presupuesto mayor.
+  comando: |
+    PYTHONPATH=terminal python3 -B - <<'PY'
+    import json
+    import urllib.request
+    from pathlib import Path
+    from serve.frontend import ChatTemplate
+    from serve.server import ByteTokenizer, Service, serve
+    from serve.test_server import RecordingEngine
+
+    tok = ByteTokenizer()
+    engine = RecordingEngine(tok, '</think>\n\nrespuesta sintética', max_context=262144)
+    svc = Service(engine, tok, ChatTemplate(Path('terminal/serve/chat_template.jinja')))
+    svc.set_shared({'max_tokens': 32768})
+    httpd = serve(svc, port=0)
+    try:
+        url = f'http://127.0.0.1:{httpd.server_address[1]}/v1/chat/completions'
+        for params, expected in (({}, 32768), ({'max_tokens': 40000}, 40000),
+                                 ({'max_completion_tokens': 40000}, 40000)):
+            payload = {'model': svc.model, 'messages': [{'role': 'user', 'content': 'prueba'}], **params}
+            request = urllib.request.Request(url, data=json.dumps(payload).encode(),
+                                             headers={'Content-Type': 'application/json'})
+            with urllib.request.urlopen(request, timeout=5) as response:
+                print(params, response.status, engine.last_max_new)
+                assert response.status == 200 and engine.last_max_new == expected
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+    PY
+  reproducido: true
+  criterio: 2
+  criterio_detalle: Máximo de salida al cargar Strata según el Objetivo y el Alcance.
+- id: C3
+  severidad: MEDIA
+  titulo: La estimación de compactación subestima el contexto retenido cuando la diferencia es fija
+  donde: integrations/ariz/hermes-compactacion/__init__.py:64
+  evidencia: >-
+    El diálogo sellado más 15,000 tokens fijos empieza en 245,905. Con el mismo resumen simulado, la base conserva 62,512
+    tokens estimados totales en 10 filas. La entrega conserva 68,543 en 12 filas, pero registra 62,782 y omite el aviso de exceso.
+    Los dos resultados conservan la última petición. La base sí cabe con las mismas entradas protegidas. El caso mide un
+    coste fijo sintético conocido y no caracteriza cuánto contexto fijo tiene el perfil en uso real.
+  comando: |
+    for variante in base entrega
+    do
+      VARIANTE_PRUEBA="$variante" PYTHONPATH=integrations/ariz python3 -B - <<'PY'
+    import io
+    import logging
+    import os
+    import subprocess
+    import tempfile
+    from pathlib import Path
+    from unittest.mock import patch
+    import pytest
+    from test_hermes_compactacion import hermes, dialogo
+
+    buffer = io.StringIO()
+    logging.basicConfig(level=logging.INFO, stream=buffer, format='%(message)s')
+    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as env:
+        profile = Path(tmp)
+        cfg = hermes.__wrapped__(profile, env)
+        base = os.environ['VARIANTE_PRUEBA'] == 'base'
+        if base:
+            enlace = profile / 'plugins/ariz-compactacion'
+            enlace.unlink()
+            enlace.mkdir()
+            ref = 'd6143d520a3fa568008e4a59c0548a688550d452:integrations/ariz/hermes-compactacion/__init__.py'
+            (enlace / '__init__.py').write_bytes(subprocess.check_output(['git', 'show', ref]))
+        from agent.context_compressor import SUMMARY_PREFIX
+        from agent.model_metadata import estimate_messages_tokens_rough as estimar
+        from plugins.context_engine import load_context_engine
+        motor = load_context_engine(cfg['context']['engine'])
+        mensajes = dialogo(estimar)
+        externo = 15000
+        antes = estimar(mensajes) + externo
+        assert motor.should_compress(antes) and antes < 262144
+        resumen = SUMMARY_PREFIX + '\n' + ('Resumen de prueba con detalles previos. ' * 1150)
+        with patch.object(motor, '_generate_summary', return_value=resumen):
+            resultado = motor.compress(mensajes, current_tokens=antes, force=True)
+        assert any(mensajes[-1]['content'] in f['content'] for f in resultado)
+        total = externo + estimar(resultado)
+        aviso = [fila for fila in buffer.getvalue().splitlines() if fila.startswith('Compactación:')][-1]
+        print(os.environ['VARIANTE_PRUEBA'], antes, total, len(resultado), aviso)
+        assert (total > 65536) is not base
+    PY
+    done
+  reproducido: true
+  criterio: 6
+- id: C4
+  severidad: BAJA
+  titulo: Un intento inválido crea un fichero de cerrojo vacío
+  donde: integrations/ariz/strata.sh:322
+  evidencia: >-
+    En una casa temporal sin estado vivo, elegir IQ2_XS con carpeta faltante devuelve 2 y conserva la selección inicial.
+    Adquirir el cerrojo antes de validar deja el directorio de estado y elegido.yaml.lock vacío. El criterio pide «sin escribir
+    nada». La selección y los pesos se mantienen intactos.
+  comando: |
+    PYTHONPATH=integrations/ariz python3 -B - <<'PY'
+    from test_strata_sh import ModeloElegido
+
+    prueba = ModeloElegido()
+    prueba.setUp()
+    try:
+        result = prueba.ejecutar('elegir', 'IQ2_XS')
+        lock = prueba.elegido.with_suffix('.yaml.lock')
+        assert result.returncode == 2 and not prueba.elegido.exists()
+        assert lock.is_file() and lock.stat().st_size == 0
+        assert prueba.ejecutar('elegido').stdout.split()[0] == 'Q2_0'
+    finally:
+        prueba.doCleanups()
+    PY
+  reproducido: true
+  criterio: 1
+revision_anterior:
+  fichero: revision-codex-2026-11-28.yaml
+  commit: 3e970cacdbacf68a70bb637a0f2075dd0211418d
+  C1: >-
+    Corregido. La prueba test_dos_elegir_cruzados_no_se_pisan_si_el_primero_falla_al_despertar pasa con 2eea1de09.
+    Con el lanzador anterior, esa misma prueba termina sin YAML vivo tras el rollback del primer cliente. En la entrega,
+    el primer cliente devuelve 1, el segundo 0 y el elegido final conserva IQ2_XS.
+  C2: >-
+    Sigue reproducible. README y una prueba textual documentan el límite técnico. El servidor sintético sigue aceptando
+    presupuestos de salida superiores al máximo del alcance.
+  otras_correcciones: >-
+    Con el núcleo declarado, pasó la lectura del elegido vivo y de fábrica, la guarda de material reservado y la prueba
+    complementaria de admisión de variantes del lector Hermes. Pasaron los casos de carpeta inválida, pack incompleto,
+    rollback de un cliente, parámetros puntuales y verificación de n_ctx y de salida por defecto con servidor simulado.
+perfil_instalado: >-
+  Comprobado por el coordinador con salida booleana. Existe la copia previa con modo 0600. El proveedor declarado es
+  Strata local, también para auxiliares y delegación, sin reserva de pago. El contexto, el disparo, el objetivo retenido,
+  el motor de contexto y la salida configurada coinciden con la ficha. Aprobaciones, memoria, curador y skills coinciden
+  con DEFAULT_CONFIG de hermes_cli.config_defaults en la instalación comprobada.
+sin_medir:
+- Carga real de la imagen fijada por digest, confirmación de n_ctx y aceptación del ID genérico en el servicio instalado. Las pruebas usaron el árbol declarado y servicios sintéticos.
+- Disparo y retención en una conversación real. Se comprobó la carga del plugin entregado con un perfil temporal y un resumen simulado.
+pixel: []
