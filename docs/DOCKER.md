@@ -90,6 +90,9 @@ GGUF files, so the GGUF folder should be on a fast SSD.
 
 ## Docker Compose
 
+For the Ariz socket-activated service, see [Strata en espera para Ariz](../integrations/ariz/README.md) for the
+configured model, how to switch variants, and the context and output settings.
+
 Ready-made files are in [docker/compose/](../docker/compose): `docker-compose.nvidia.yml`, `docker-compose.amd.yml`,
 `docker-compose.intel.yml` and `.env.example`. Copy the one for your card and its `.env.example`, edit, start:
 

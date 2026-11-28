@@ -1,6 +1,6 @@
 # Strata en espera para Ariz
 
-`strata.sh` sirve Qwen 3.8 Flash Next (Q2_0) desde la imagen publicada de Strata, aislado en Docker y cargado a
+`strata.sh` sirve el modelo declarado en `elegido.yaml` desde la imagen publicada de Strata, aislado en Docker y cargado a
 demanda. Lo usa un servicio de usuario que se declara e instala desde `ariz-core` (`systemd/ariz-strata.socket` y
 `ariz-strata.service`, `runtime.yaml`): aquí vive el código; allí, la declaración.
 
@@ -24,11 +24,21 @@ Lo fija `test_strata_sh.py` (`python3 -m unittest integrations/ariz/test_strata_
 - 46 GB de memoria sin swap (deja 16 GB al sistema) y al menos 768 MiB de gráfica libres, que exigen pedir 1,152
   (`vram-reserve-mib`);
 - sirve en una red `--internal`, y `motor` se niega si la red tiene salida;
-- el contexto es 262,144, el peldaño `nativo-262k` de Pixel.
+- el contexto es 262,144, el peldaño `nativo-262k` de Pixel. La salida por defecto es de 32,768 tokens.
+  El motor aplica ese valor en los ajustes compartidos al cargar. `despertar` verifica ambos valores en la API.
+
+## Cambiar de variante
+
+`elegido.yaml` guarda la variante y la carpeta de los pesos. Una ruta relativa se resuelve desde el directorio
+personal. La selección inicial es Q2_0. `elegir` busca la carpeta de la variante junto a la ya declarada y
+comprueba los dos fragmentos GGUF y el pack preparado antes de guardar. Si el servicio está descargado, lo
+despierta. Si sigue cargado o está arrancando, aplica la selección la próxima vez que cargue, cuando el socket
+haya terminado de servir las conexiones activas.
 
 Para medir otra configuración sin tocar el servicio, el script lee del entorno `STRATA_MODEL`, `MODELO_DIR`,
 `STRATA_SET`, `STRATA_CONTEXTO`, `STRATA_MEMORIA` (46g o 52g), `STRATA_IMAGEN` (sólo `ghcr.io/niko1221/strata`
-por digest), `STRATA_FAMILIA` (`qwen` o `coder`) y `STRATA_BORRADOR`. Sin variables, el servicio es el de siempre.
+por digest), `STRATA_FAMILIA` (`qwen` o `coder`) y `STRATA_BORRADOR`. Esas variables se aplican a
+la ejecución puntual. `elegir` usa la familia Qwen y la carpeta de la configuración declarada.
 Strata guarda el pack por cuantización, así que `STRATA_MODEL` admite un sufijo (`IQ2_XS.abliterated-sc117`) que da
 otro volumen de datos y otra marca; `MODELO_DIR` tiene que ser, por su destino real, la carpeta de esa variante.
 
@@ -59,6 +69,8 @@ Descartado, medido: la 0.2.15 (sin imagen publicada y más lenta con MTP), los c
 ## Órdenes
 
 ```bash
+bash integrations/ariz/strata.sh elegido          # muestra la variante declarada y su carpeta
+bash integrations/ariz/strata.sh elegir Q2_0       # guarda y aplica la variante, si sus pesos y su pack están listos
 bash integrations/ariz/strata.sh despertar        # carga el modelo si dormía y dice el contexto
 systemctl --user stop ariz-strata.service         # lo descarga ya; el socket sigue escuchando
 ```

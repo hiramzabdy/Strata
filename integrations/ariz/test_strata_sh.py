@@ -5,11 +5,14 @@ ariz-core): sirve el contexto nativo de Flash Next y no afloja nada de su encier
 """
 from __future__ import annotations
 
+import http.server
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -36,6 +39,7 @@ def opciones_comunes() -> str:
 class ElContextoEsElNativo(unittest.TestCase):
     def test_sirve_262144_el_peldano_nativo_de_pixel(self):
         self.assertEqual(variable("CONTEXTO"), "262144")
+        self.assertEqual(variable("SALIDA_MAX"), "32768")
         self.assertIn('-e CONTEXT="$CONTEXTO"', opciones_comunes())
 
     @unittest.skipUnless((PIXEL / "peldanos.json").is_file(), "pixel-agent no está en esta máquina")
@@ -68,7 +72,7 @@ class ElEncierroSeConserva(unittest.TestCase):
         t = SCRIPT.read_text()
         motor = t[t.index("  motor)"):t.index(";;", t.index("  motor)"))]
         self.assertIn('--network "$RED"', motor)
-        self.assertIn("-f $PREPARADO ]] || {", motor)
+        self.assertIn("pack_preparado", motor)
         self.assertIn("--internal", t)
         self.assertIn("tiene salida a internet", t)
         self.assertIn("install -m 600", motor)   # la copia de la llave para Pixel
@@ -79,9 +83,9 @@ class ElEncierroSeConserva(unittest.TestCase):
         t = SCRIPT.read_text()
         cabeza = t[:t.index("comun=(")] + 'echo "$VARIANTE $PREPARADO"\n'
         entorno = {k: v for k, v in os.environ.items() if k not in ("STRATA_MODEL", "MODELO_DIR")}
-        p = subprocess.run(["bash", "-c", cabeza], capture_output=True, text=True, env=entorno, check=True)
+        p = subprocess.run(["bash", "-c", cabeza, str(SCRIPT)], capture_output=True, text=True, env=entorno, check=True)
         self.assertEqual(p.stdout.split(), ["Q2_0", DATOS_BASE + "/.preparado"])
-        p = subprocess.run(["bash", "-c", cabeza], capture_output=True, text=True, check=True,
+        p = subprocess.run(["bash", "-c", cabeza, str(SCRIPT)], capture_output=True, text=True, check=True,
                            env={**entorno, "STRATA_MODEL": "IQ3_XXS"})
         self.assertEqual(p.stdout.split()[1], DATOS_BASE + "/.preparado-IQ3_XXS")
         self.assertIn('-e MODEL="$CUANT"', opciones_comunes())   # la cuantización, sin el sufijo
@@ -93,15 +97,15 @@ class ElEncierroSeConserva(unittest.TestCase):
         t = SCRIPT.read_text()
         cabeza = t[:t.index("comun=(")] + 'echo "$MEMORIA $IMAGEN $FAMILIA"\n'
         limpio = {k: v for k, v in os.environ.items() if not k.startswith("STRATA_")}
-        p = subprocess.run(["bash", "-c", cabeza], capture_output=True, text=True, env=limpio, check=True)
+        p = subprocess.run(["bash", "-c", cabeza, str(SCRIPT)], capture_output=True, text=True, env=limpio, check=True)
         self.assertEqual(p.stdout.split(), ["46g", DIGEST, "qwen"])
         otra = "ghcr.io/niko1221/strata@sha256:" + "a" * 64
-        p = subprocess.run(["bash", "-c", cabeza], capture_output=True, text=True, check=True,
+        p = subprocess.run(["bash", "-c", cabeza, str(SCRIPT)], capture_output=True, text=True, check=True,
                            env={**limpio, "STRATA_MEMORIA": "52g", "STRATA_IMAGEN": otra, "STRATA_FAMILIA": "coder"})
         self.assertEqual(p.stdout.split(), ["52g", otra, "coder"])
         for var, valor in (("STRATA_MEMORIA", "60g"), ("STRATA_IMAGEN", "ghcr.io/otro/strata:latest"),
                            ("STRATA_FAMILIA", "x; rm")):
-            p = subprocess.run(["bash", "-c", cabeza], capture_output=True, text=True, env={**limpio, var: valor})
+            p = subprocess.run(["bash", "-c", cabeza, str(SCRIPT)], capture_output=True, text=True, env={**limpio, var: valor})
             self.assertEqual(p.returncode, 2, var)
         self.assertIn('-e FAMILY="$FAMILIA"', opciones_comunes())
 
@@ -111,12 +115,12 @@ class ElEncierroSeConserva(unittest.TestCase):
         carpeta del modelo tiene que ser la de esa variante: una equivocada no carga."""
         t = SCRIPT.read_text()
         inicio = t[:t.index("comun=(")]
-        funciones = t[t.index("carpeta_esperada() {"):t.index("comprobar() {")]
+        funciones = t[t.index("carpeta_esperada() {"):t.index("pesos_presentes() {")]
         limpio = {k: v for k, v in os.environ.items() if not k.startswith("STRATA_") and k != "MODELO_DIR"}
         base = DATOS_BASE
 
         def correr(env, orden='echo "$CUANT|$DATOS|$PREPARADO|$PREPARADO_PROPIO|$(carpeta_esperada)"'):
-            return subprocess.run(["bash", "-c", inicio + funciones + orden], capture_output=True, text=True,
+            return subprocess.run(["bash", "-c", inicio + funciones + orden, str(SCRIPT)], capture_output=True, text=True,
                                   env={**limpio, **env})
 
         self.assertEqual(correr({}).stdout.strip().split("|"),
@@ -147,13 +151,104 @@ class ElEncierroSeConserva(unittest.TestCase):
             self.assertEqual(ok("IQ2_XS", abl), 2)                              # los abliterated con el pack oficial
             self.assertEqual(ok("IQ2_XS.abliterated-sc117", oficial), 2)
         motor = t[t.index("  motor)"):t.index(";;", t.index("  motor)"))]
-        self.assertIn("-f $PREPARADO_PROPIO ]]", motor)
+        self.assertIn("-f $PREPARADO_PROPIO ]]", t[t.index("pack_preparado() {"):t.index("comprobar() {")])
         self.assertIn("modelo_casa", t[t.index("comprobar() {"):t.index("}", t.index("comprobar() {"))])
 
     def test_el_lanzador_es_bash_valido_y_pide_orden(self):
         subprocess.run(["bash", "-n", str(SCRIPT)], check=True)
         p = subprocess.run(["bash", str(SCRIPT)], capture_output=True, text=True)
         self.assertEqual(p.returncode, 2)
+
+
+class ModeloElegido(unittest.TestCase):
+    def setUp(self):
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.script = base / SCRIPT.name
+        shutil.copyfile(SCRIPT, self.script)
+        self.elegido = base / "elegido.yaml"
+        self.elegido.write_text("variante: Q2_0\ncarpeta: modelos/qwen3.8-flash-next-gsq-rco-q2_0\n")
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("STRATA_") and k != "MODELO_DIR"}
+        self.env["HOME"] = str(base)
+        self.systemctl = base / "systemctl"
+        self.systemctl.write_text("#!/bin/sh\necho active\n")
+        self.systemctl.chmod(0o755)
+        self.env["PATH"] = f"{base}:{self.env['PATH']}"
+        self.pesos = base / "modelos/qwen3.8-flash-next-gsq-rco-iq3_xxs"
+        self.pesos.mkdir(parents=True)
+        self.datos = base / ".local/share/ariz/strata-datos"
+        self.pack = self.datos / "Strata-data/packs/iq3_xxs"
+        self.pack.mkdir(parents=True)
+        self.llave = base / ".config/ariz/llaves/strata.key"
+        self.llave.parent.mkdir(parents=True)
+        self.llave.write_text("prueba")
+
+    def ejecutar(self, *argumentos, **env):
+        return subprocess.run(["bash", str(self.script), *argumentos], capture_output=True, text=True,
+                              env={**self.env, **env}, timeout=5)
+
+    def test_elegir_exige_pesos_y_pack_y_difiere_la_carga_activa(self):
+        antes = self.elegido.read_bytes()
+        self.assertIn("Q2_0", self.ejecutar("elegido", STRATA_MODEL="IQ3_XXS").stdout)
+        self.assertNotEqual(self.ejecutar("elegir", "IQ2_XS", MODELO_DIR=str(self.pesos)).returncode, 0)
+        (self.pesos / "x-00002-of-00002.gguf").write_text("peso")
+        self.assertNotEqual(self.ejecutar("elegir", "IQ3_XXS").returncode, 0)
+        (self.pesos / "x-00001-of-00002.gguf").write_text("peso")
+        (self.datos / ".preparado-IQ3_XXS").touch()
+        self.assertNotEqual(self.ejecutar("elegir", "IQ3_XXS").returncode, 0)
+        self.assertEqual(self.elegido.read_bytes(), antes)
+        for fichero in ("dense.bin", "experts.bin", "index.txt"):
+            (self.pack / fichero).write_text("pack")
+        r = self.ejecutar("elegir", "IQ3_XXS")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("siguiente carga", r.stdout)
+        self.assertEqual(self.ejecutar("elegido").stdout.strip(), f"IQ3_XXS {self.pesos}")
+
+    def test_despertar_verifica_contexto_y_salida(self):
+        llave = self.llave
+        llave.unlink()
+
+        class Servidor(http.server.BaseHTTPRequestHandler):
+            contexto = 262144
+            salida = 32768
+
+            def do_GET(self):
+                if self.headers.get("Authorization") != "Bearer prueba":
+                    llave.write_text("prueba")
+                    self.send_error(401)
+                    return
+                self.send_response(200)
+                self.end_headers()
+                datos = {"/v1/models": {"data": [{"meta": {"n_ctx": self.contexto}}]},
+                         "/settings": {"defaults": {"max_tokens": self.salida}}}
+                self.wfile.write(json.dumps(datos[self.path]).encode())
+
+            def log_message(self, *_):
+                pass
+
+        with http.server.HTTPServer(("127.0.0.1", 0), Servidor) as servidor:
+            hilo = threading.Thread(target=servidor.serve_forever, daemon=True)
+            hilo.start()
+            try:
+                env = {"STRATA_PUERTO": str(servidor.server_port), "STRATA_CARGA_S": "2"}
+                r = self.ejecutar("despertar", **env)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("n_ctx 262144; salida por defecto 32768", r.stdout)
+                self.systemctl.write_text("#!/bin/sh\necho inactive\n")
+                (self.pesos / "x-00001-of-00002.gguf").write_text("peso")
+                (self.pesos / "x-00002-of-00002.gguf").write_text("peso")
+                (self.datos / ".preparado-IQ3_XXS").touch()
+                for fichero in ("dense.bin", "experts.bin", "index.txt"):
+                    (self.pack / fichero).write_text("pack")
+                r = self.ejecutar("elegir", "IQ3_XXS", **env)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("n_ctx 262144", r.stdout)
+                Servidor.salida = 4096
+                self.assertIn("salida por defecto 4096", self.ejecutar("despertar", **env).stderr)
+                Servidor.contexto = 65536
+                self.assertIn("n_ctx 65536", self.ejecutar("despertar", **env).stderr)
+            finally:
+                servidor.shutdown()
+                hilo.join()
 
 
 class ElBorrador(unittest.TestCase):
@@ -163,7 +258,7 @@ class ElBorrador(unittest.TestCase):
     def cabeza(self, **env):
         t = SCRIPT.read_text()
         limpio = {k: v for k, v in os.environ.items() if not k.startswith("STRATA_")}
-        return subprocess.run(["bash", "-c", t[:t.index("comun=(")] + 'echo "$BORRADOR"\n'], capture_output=True,
+        return subprocess.run(["bash", "-c", t[:t.index("comun=(")] + 'echo "$BORRADOR"\n', str(SCRIPT)], capture_output=True,
                               text=True, env={**limpio, **env})
 
     def test_por_defecto_off_y_solo_mtp_u_off(self):
@@ -175,7 +270,7 @@ class ElBorrador(unittest.TestCase):
     def set_de(self, **env):
         t = SCRIPT.read_text()
         limpio = {k: v for k, v in os.environ.items() if not k.startswith("STRATA_")}
-        r = subprocess.run(["bash", "-c", t[:t.index("comun=(")] + 'echo "$BORRADOR|$SET"\n'], capture_output=True,
+        r = subprocess.run(["bash", "-c", t[:t.index("comun=(")] + 'echo "$BORRADOR|$SET"\n', str(SCRIPT)], capture_output=True,
                            text=True, env={**limpio, **env})
         return r.returncode, r.stdout.strip()
 

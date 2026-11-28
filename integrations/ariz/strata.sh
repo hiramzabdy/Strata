@@ -1,5 +1,5 @@
 #!/bin/bash
-# Strata: el servidor local de Qwen 3.8 Flash Next (Q2_0 de ISTA-DASLab) en la PC, aislado en Docker.
+# Strata: el servidor local de Qwen 3.8 Flash Next en la PC, aislado en Docker.
 #
 # Lo arranca un servicio de usuario que declara ariz-core, en espera: `ariz-strata.socket` escucha en 127.0.0.1:8081 desde que
 # arranca la sesión, sin modelo; la primera conexión levanta `ariz-strata.service`, que carga el motor
@@ -10,6 +10,8 @@
 #   bash integrations/ariz/strata.sh preparar    # sólo la primera vez y a mano: prepara el pack (con red, sin puertos)
 #   bash integrations/ariz/strata.sh importar-mtp DIR   # una vez y a mano: copia la capa MTP ya preparada (sin red)
 #   bash integrations/ariz/strata.sh despertar   # carga el modelo si dormía y espera su respuesta; dice el contexto
+#   bash integrations/ariz/strata.sh elegido    # muestra la variante declarada y su carpeta
+#   bash integrations/ariz/strata.sh elegir VARIANTE   # guarda una variante preparada para el servicio
 #   bash integrations/ariz/strata.sh parar       # para el contenedor (el servicio lo hace solo en reposo)
 #   bash integrations/ariz/strata.sh borrar      # además borra imagen, red y datos
 #   motor | puente                     # los usa ariz-strata.service; no se llaman a mano
@@ -31,31 +33,61 @@
 #     puerto del anfitrión es el loopback del socket, con llave (Authorization: Bearer).
 set -euo pipefail
 
+NOMBRE=strata-banco
+parar() { docker stop -t 120 "$NOMBRE" >/dev/null 2>&1 || true; docker rm "$NOMBRE" >/dev/null 2>&1 || true; }
+# ExecStopPost debe poder limpiar aunque falte o no valide el fichero de selección.
+if [[ ${1:-} == parar ]]; then parar; exit; fi
+
+ELEGIDO=$(dirname -- "$0")/elegido.yaml
+seleccion=$(python3 - "$ELEGIDO" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+import yaml
+
+try:
+    datos = yaml.safe_load(Path(sys.argv[1]).read_text(encoding="utf-8"))
+    variante, carpeta = datos["variante"], datos["carpeta"]
+    if not re.fullmatch(r"[A-Z0-9_]+(\.[a-z0-9-]+)?", variante) or not carpeta.strip() or "\n" in carpeta:
+        raise ValueError("variante o carpeta no válida")
+except (OSError, KeyError, TypeError, ValueError, yaml.YAMLError) as exc:
+    sys.exit(f"No se pudo leer el modelo elegido: {exc}")
+print(variante)
+print(Path.home() / carpeta)
+PY
+)
+mapfile -t seleccion <<< "$seleccion"
+VARIANTE_ELEGIDA=${seleccion[0]}
+MODELO_ELEGIDO=${seleccion[1]}
+if [[ ${1:-} == elegido ]]; then printf '%s %s\n' "$VARIANTE_ELEGIDA" "$MODELO_ELEGIDO"; exit; fi
+
 IMAGEN=${STRATA_IMAGEN:-ghcr.io/niko1221/strata@sha256:b6e1876515d5663047a7cd8dfee5223c8b2d117710eb2a9c285a433fb6e4a703}
 # Otra imagen sólo para medir (banco de eliminatorias), y siempre de Niko1221/Strata por digest.
 [[ $IMAGEN =~ ^ghcr\.io/niko1221/strata@sha256:[0-9a-f]{64}$ ]] || { echo "STRATA_IMAGEN no fijada por digest: $IMAGEN" >&2; exit 2; }
-MODELO=${MODELO_DIR:-$HOME/.local/share/ariz/modelos/qwen3.8-flash-next-gsq-rco-q2_0}
+MODELO=${MODELO_DIR:-$MODELO_ELEGIDO}
 # La cuantización que Strata lee en MODELO (su variable MODEL). Se puede cambiar para probar otra
 # (STRATA_MODEL=IQ3_XXS con su MODELO_DIR) sin tocar el servicio, que sirve siempre la de por defecto.
 # Unos pesos distintos con la misma cuantización (IQ2_XS oficial y abliterated) se piden con un sufijo:
 # STRATA_MODEL=IQ2_XS.abliterated-sc117. Strata sólo ve IQ2_XS, pero el sufijo les da otro volumen de datos
 # (su pack y sus ajustes, strata-datos-<sufijo>) y otra marca: Strata guarda el pack por cuantización
 # (packs/iq2_xs), y sin esto el segundo serviría el pack del primero sin que nadie lo notara.
-VARIANTE=${STRATA_MODEL:-Q2_0}
-[[ $VARIANTE =~ ^[A-Za-z0-9_]+(\.[a-z0-9-]+)?$ ]] || { echo "STRATA_MODEL no válido: $VARIANTE" >&2; exit 2; }
-CUANT=${VARIANTE%%.*}
-SUFIJO=""; [[ $VARIANTE == *.* ]] && SUFIJO=${VARIANTE#*.}
 DATOS_BASE=$HOME/.local/share/ariz/strata-datos
-DATOS=$DATOS_BASE${SUFIJO:+-$SUFIJO}
-# Cada cuantización tiene su pack y por eso su marca de preparado; la de Q2_0 conserva el nombre de siempre.
-# La marca vive en el volumen de siempre (quien la busca, la busca ahí); con sufijo hay otra dentro de su volumen.
-if [[ $VARIANTE == Q2_0 ]]; then PREPARADO=$DATOS_BASE/.preparado; else PREPARADO=$DATOS_BASE/.preparado-$VARIANTE; fi
-PREPARADO_PROPIO=$DATOS/.preparado-$VARIANTE
+variante_de_carga() {
+  VARIANTE=$1
+  [[ $VARIANTE =~ ^[A-Za-z0-9_]+(\.[a-z0-9-]+)?$ ]] || { echo "Variante no válida: $VARIANTE" >&2; exit 2; }
+  CUANT=${VARIANTE%%.*}
+  SUFIJO=""; [[ $VARIANTE == *.* ]] && SUFIJO=${VARIANTE#*.}
+  DATOS=$DATOS_BASE${SUFIJO:+-$SUFIJO}
+  # Q2_0 conserva su marca histórica. Con sufijo hay otra dentro de su volumen.
+  if [[ $VARIANTE == Q2_0 ]]; then PREPARADO=$DATOS_BASE/.preparado; else PREPARADO=$DATOS_BASE/.preparado-$VARIANTE; fi
+  PREPARADO_PROPIO=$DATOS/.preparado-$VARIANTE
+}
+variante_de_carga "${STRATA_MODEL:-$VARIANTE_ELEGIDA}"
 # La copia de la llave para los clientes (Pixel exige un fichero 600); la del contenedor es 644 porque su
 # root no tiene CAP_DAC_OVERRIDE y no leería un fichero ajeno con 600.
 LLAVE_CLIENTE=$HOME/.config/ariz/llaves/strata.key
 RED=strata-sin-red
-NOMBRE=strata-banco
 MEMORIA=${STRATA_MEMORIA:-46g}
 # 52g sólo lo pide el brazo IQ3_S residente de las eliminatorias, con la máquina descargada.
 [[ $MEMORIA == 46g || $MEMORIA == 52g ]] || { echo "STRATA_MEMORIA sólo 46g o 52g: $MEMORIA" >&2; exit 2; }
@@ -64,6 +96,7 @@ FAMILIA=${STRATA_FAMILIA:-qwen}
 [[ $FAMILIA =~ ^[a-z0-9_-]+$ ]] || { echo "STRATA_FAMILIA no válida: $FAMILIA" >&2; exit 2; }
 # 262,144 = el contexto nativo de Flash Next, el peldaño nativo-262k de Pixel.
 CONTEXTO=${STRATA_CONTEXTO:-262144}
+SALIDA_MAX=32768
 PUERTO=${STRATA_PUERTO:-8081}
 REPOSO=${STRATA_REPOSO:-5min}   # el modelo reside 5 minutos sin uso
 CARGA_S=${STRATA_CARGA_S:-1200}   # lo que se espera a que el motor responda al cargar
@@ -94,35 +127,71 @@ comun=(--gpus all --ulimit memlock=-1:-1 --shm-size 2g --stop-timeout 120
 
 # Espera a que `url` responda /models con un modelo cargado (el criterio del healthcheck de la imagen, sin
 # su intervalo de 30 s). Imprime los segundos y el n_ctx. La llave no pasa por la línea de órdenes.
-esperar_modelos() {  # url llave plazo_s [contenedor que debe seguir vivo]
-  python3 - "$@" <<'PY'
-import json, subprocess, sys, time, urllib.request
-url, llave, plazo = sys.argv[1], open(sys.argv[2]).read().strip(), float(sys.argv[3])
-vivo = sys.argv[4] if len(sys.argv) > 4 else None
+esperar_modelos() {  # url llave plazo_s [contenedor que debe seguir vivo y configurar la salida]
+  python3 - "$1" "$2" "$3" "$CONTEXTO" "$SALIDA_MAX" "${4:-}" <<'PY'
+import http.client
+import json
+from pathlib import Path
+import subprocess
+import sys
+import time
+from urllib.parse import urlsplit
+
+url, archivo_llave, plazo, contexto, salida, vivo = sys.argv[1:]
+destino = urlsplit(url)
+plazo, contexto, salida = float(plazo), int(contexto), int(salida)
+
+def pedir(ruta, timeout, datos=None):
+    # Lee la llave de nuevo: motor la instala antes de abrir el puente.
+    cabeceras = {"Content-Type": "application/json"}
+    try:
+        cabeceras["Authorization"] = "Bearer " + Path(archivo_llave).read_text().strip()
+    except FileNotFoundError:
+        if vivo or ruta != destino.path + "/models":
+            raise
+        # Sin copia aún, la primera conexión despierta el socket y motor instala la llave.
+    con = http.client.HTTPConnection(destino.hostname, destino.port, timeout=timeout)
+    try:
+        con.request("GET" if datos is None else "POST", ruta,
+                    None if datos is None else json.dumps(datos),
+                    cabeceras)
+        respuesta = con.getresponse()
+        if respuesta.status != 200:
+            raise OSError(f"HTTP {respuesta.status} en {ruta}")
+        return json.load(respuesta)
+    finally:
+        con.close()
+
 t0 = time.monotonic()
 while True:
     restante = plazo - (time.monotonic() - t0)
     if restante <= 0:
         sys.exit(f'Strata no respondió en {plazo:.0f} s')
     try:
-        pet = urllib.request.Request(url + '/models', headers={'Authorization': 'Bearer ' + llave})
-        with urllib.request.urlopen(pet, timeout=restante if vivo is None else 5) as r:
-            datos = json.load(r).get('data') or []
-        if datos:
-            n = (datos[0].get('meta') or {}).get('n_ctx')
-            print(f'Strata responde en {time.monotonic() - t0:.1f} s; contexto {n}')
-            sys.exit(0)
-    except Exception:
-        pass
-    if vivo is not None:
+        modelos = pedir(destino.path + '/models', min(restante, 5) if vivo else restante).get('data') or []
+    except (OSError, ValueError, http.client.HTTPException):
+        modelos = []
+    if modelos:
+        n = (modelos[0].get('meta') or {}).get('n_ctx')
+        if n != contexto:
+            sys.exit(f'Strata informa n_ctx {n}; se esperaba {contexto}')
+        try:
+            ajustes = pedir('/settings', 5).get('defaults') or {}
+            if vivo and ajustes.get('max_tokens') != salida:
+                ajustes = pedir('/settings', 5, {'defaults': {**ajustes, 'max_tokens': salida}})['defaults']
+        except (OSError, ValueError, http.client.HTTPException) as exc:
+            sys.exit(f'No se pudieron comprobar los ajustes de salida de Strata: {exc}')
+        if ajustes.get('max_tokens') != salida:
+            sys.exit(f"Strata informa salida por defecto {ajustes.get('max_tokens')}; se esperaba {salida}")
+        print(f'Strata responde en {time.monotonic() - t0:.1f} s; n_ctx {n}; salida por defecto {salida}')
+        sys.exit(0)
+    if vivo:
         e = subprocess.run(['docker', 'inspect', '-f', '{{.State.Running}}', vivo], capture_output=True, text=True)
         if e.stdout.strip() != 'true':
             sys.exit('el contenedor de Strata se paró al cargar')
     time.sleep(1)
 PY
 }
-
-parar() { docker stop -t 120 "$NOMBRE" >/dev/null 2>&1 || true; docker rm "$NOMBRE" >/dev/null 2>&1 || true; }
 
 # La imagen no tiene variable para el borrador: se escribe en el preset «docker» (de root, dentro de $DATOS) antes
 # de cada carga, con un contenedor sin red ni capacidades. Si el preset aún no existe, la primera carga lo crea.
@@ -148,14 +217,28 @@ carpeta_esperada() {
   echo "qwen3.8-flash-next-gsq-rco-$f${SUFIJO:+$SUFIJO-}${CUANT,,}"
 }
 modelo_casa() {
-  local real; real=$(basename "$(readlink -f "$MODELO")")
+  local real; real=$(basename -- "$(readlink -f -- "$MODELO")")
   [[ $real == "$(carpeta_esperada)" ]] || {
     echo "MODELO_DIR ($real) no es la carpeta de $VARIANTE con familia $FAMILIA ($(carpeta_esperada)): pesos y pack no casarían" >&2; exit 2; }
 }
 
+pesos_presentes() {
+  local primero
+  for primero in "$MODELO"/*-00001-of-00002.gguf; do
+    [[ -s $primero && -s ${primero%-00001-of-00002.gguf}-00002-of-00002.gguf ]] && return
+  done
+  echo "Faltan los dos fragmentos GGUF de $VARIANTE en $MODELO" >&2
+  return 2
+}
+
+pack_preparado() {
+  [[ -f $PREPARADO ]] || { echo "Strata ($VARIANTE) sin preparar: 'bash $0 preparar', a mano (necesita red)." >&2; return 2; }
+  [[ -z $SUFIJO || -f $PREPARADO_PROPIO ]] || { echo "Strata ($VARIANTE): falta $PREPARADO_PROPIO en su volumen." >&2; return 2; }
+}
+
 comprobar() {
   modelo_casa
-  ls "$MODELO"/*-00002-of-00002.gguf >/dev/null    # el modelo tiene que estar entero
+  pesos_presentes
   [[ $(docker info 2>/dev/null) == *nvidia* ]] || { echo "Falta NVIDIA Container Toolkit" >&2; exit 1; }
   mkdir -p "$DATOS"; chmod 777 "$DATOS"   # la escribe el usuario del contenedor, cuyo uid no es el tuyo
   [[ -s $DATOS/api_key ]] || { openssl rand -hex 24 > "$DATOS/api_key"; chmod 644 "$DATOS/api_key"; }
@@ -164,7 +247,47 @@ comprobar() {
 }
 
 case "${1:-}" in
-  parar) parar ;;
+  elegir)
+    [[ $# == 2 && $2 =~ ^[A-Z0-9_]+(\.[a-z0-9-]+)?$ ]] || { echo "uso: $0 elegir <VARIANTE>" >&2; exit 2; }
+    FAMILIA=qwen
+    variante_de_carga "$2"
+    MODELO=$(dirname -- "$MODELO_ELEGIDO")/$(carpeta_esperada)
+    modelo_casa
+    pesos_presentes
+    pack_preparado
+    pack=$DATOS/Strata-data/packs/${CUANT,,}
+    [[ -s $pack/dense.bin && -s $pack/experts.bin && -s $pack/index.txt ]] || {
+      echo "El pack de $VARIANTE está incompleto en $pack" >&2; exit 2; }
+    # Una sustitución atómica permite que motor y otros clientes lean cualquiera de las dos selecciones completas.
+    python3 - "$ELEGIDO" "$VARIANTE" "$MODELO" <<'PY'
+import os
+from pathlib import Path
+import sys
+from tempfile import NamedTemporaryFile
+
+import yaml
+
+destino = Path(sys.argv[1])
+carpeta = Path(sys.argv[3])
+if carpeta.is_relative_to(Path.home()):
+    carpeta = carpeta.relative_to(Path.home())
+with NamedTemporaryFile(mode="w", encoding="utf-8", dir=destino.parent, delete=False) as archivo:
+    temporal = Path(archivo.name)
+    try:
+        yaml.safe_dump({"variante": sys.argv[2], "carpeta": str(carpeta)}, archivo, sort_keys=False)
+        archivo.flush()
+        os.fchmod(archivo.fileno(), destino.stat().st_mode & 0o777)
+        os.fsync(archivo.fileno())
+        os.replace(temporal, destino)
+    finally:
+        temporal.unlink(missing_ok=True)
+PY
+    printf 'Elegido %s %s\n' "$VARIANTE" "$MODELO"
+    estado=$(systemctl --user show ariz-strata.service --property=ActiveState --value 2>/dev/null) || estado=desconocido
+    case $estado in
+      inactive|failed) bash "$0" despertar ;;
+      *) echo "Servicio activo o estado no disponible ($estado). El elegido se aplicará en la siguiente carga." ;;
+    esac ;;
 
   borrar)
     parar
@@ -189,8 +312,7 @@ case "${1:-}" in
 
   motor)   # ExecStartPre de ariz-strata.service: sirve sin red y espera a que responda
     comprobar
-    [[ -f $PREPARADO ]] || { echo "Strata ($VARIANTE) sin preparar: 'bash $0 preparar', a mano (necesita red)." >&2; exit 1; }
-    [[ -z $SUFIJO || -f $PREPARADO_PROPIO ]] || { echo "Strata ($VARIANTE): falta $PREPARADO_PROPIO en su volumen; 'bash $0 preparar'." >&2; exit 1; }
+    pack_preparado
     install -d -m 700 "$(dirname "$LLAVE_CLIENTE")"
     install -m 600 "$DATOS/api_key" "$LLAVE_CLIENTE"
     parar
@@ -239,5 +361,5 @@ case "${1:-}" in
       echo "montado: /models=$m ($f) /data=$d"
     fi ;;
 
-  *) echo "uso: $0 {preparar|importar-mtp DIR|despertar|parar|borrar|motor|puente}" >&2; exit 2 ;;
+  *) echo "uso: $0 {elegido|elegir VARIANTE|preparar|importar-mtp DIR|despertar|parar|borrar|motor|puente}" >&2; exit 2 ;;
 esac
