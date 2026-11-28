@@ -1,7 +1,7 @@
 ---
 id: encargo:strata/2026-11-27-perfil-personal-y-strata-por-defecto
 titulo: Hermes personal de fábrica y Strata con un modelo elegido cambiable
-estado: aprobado
+estado: en-curso
 creado: 2026-11-27
 repositorio: celulas/strata
 abre: false
@@ -10,8 +10,7 @@ modelo: claude-opus-5-5
 coordinador: claude-opus-5-5
 hilo: hermes-en-ariz
 turno: operador
-turno_desde: 2026-11-27
-turno_detalle: 'Claude revisó esta entrega el 2026-11-28 (no pasa): el ALTA de la guarda ya está corregido en ariz-core 271ba7dd; Codex corrige los dos MEDIA y los BAJA de encargos/anexos/2026-11-27-perfil-personal-y-strata-por-defecto/revision-claude-2026-11-28.yaml y la vuelve a entregar'
+turno_desde: 2026-11-28
 revision: revisado
 esfuerzo: alto
 estimacion_tokens:
@@ -75,17 +74,20 @@ evidencia_verificacion:
 - comando: python3 -B -m unittest discover -s "$ARIZ_RAIZ/ariz-core/tests" -p test_hermes.py
   codigo: 0
 entrega:
-  en: '2026-11-28T01:01:48+00:00'
-  por: codex
-  sesion: codex-2026-11-27-fbfefa93
-  sesion_harness: 01a21f93-f87a-7670-977e-b090fbfefa93
+  en: '2026-11-28T08:45:23+00:00'
+  por: claude
+  sesion: claude-2026-11-27-d4a6f46a
+  sesion_harness: local_2c8ef387-caba-4d24-b411-6b54d4a6f46a
   repositorios:
     ariz-core:
-      head: 26b031e1d36414c5a3d7d0efe6c42256f61c86ad
+      head: 1d7f75ff1311f28a7b3c48224bc14170e6dbd8ed
       modificado: false
       declarado: true
+    ariz-intelligence:
+      head: 400f297ccfee94b2aa1466e62652035e8a687ab5
+      modificado: true
     celulas/strata:
-      head: a252b9478f0c8dccf674949777d157f710b14f54
+      head: 3e970cacdbacf68a70bb637a0f2075dd0211418d
       modificado: true
       declarado: true
 tokens_reales:
@@ -95,8 +97,8 @@ tokens_reales:
   sesiones: []
   sin_atribuir: []
   sin_medida:
-  - 01a21f93-f87a-7670-977e-b090fbfefa93
-  - codex-2026-11-27-fbfefa93
+  - claude-2026-11-27-d4a6f46a
+  - local_2c8ef387-caba-4d24-b411-6b54d4a6f46a
   atribucion: sesiones enlazadas y descendientes con padre acreditado; otras sesiones no se atribuyen
 relevos:
 - de: codex
@@ -216,3 +218,16 @@ Base de Strata `b2ec64956` y del núcleo `2a7a227b`. En la base pasaban 13 prueb
 | Compactación del contexto total | `a252b9478` | +191 | 2 pruebas. En el diálogo sintético de 235,405 tokens quedaron 64,074 estimados con el nuevo motor y 91,234 con el de fábrica. Una petición indivisible se conservó y se informó el exceso. |
 
 El perfil por defecto carga `ariz-compactacion` con disparo a 229,376 y objetivo de 65,536 tokens totales estimados. El tope de salida es 32,768 en Hermes y Strata. Las rutas principal, auxiliares y de delegación se fijaron a Strata. Aprobaciones, memoria, curador y skills coinciden con `DEFAULT_CONFIG` de `hermes_cli/config_defaults.py` de Hermes Agent instalado el día de la prueba, con HEAD fechado el 2026-11-23. La copia anterior sigue junto al perfil con permisos 0600. Queda la revisión independiente de la ficha.
+
+**Correcciones de la revisión (2026-11-28).** Claude corrigió los hallazgos de `anexos/2026-11-27-perfil-personal-y-strata-por-defecto/revision-claude-2026-11-28.yaml` (el ALTA ya estaba en `ariz-core` `271ba7dd`) en las ramas `claude/perfil-correcciones` de la célula (desde `ariz`, base `9c4349439`) y del núcleo (desde `main`, base `73a0ea31`). Nada integrado ni empujado. El plugin instalado, un enlace a la carpeta de la célula, queda con el código viejo hasta integrar; su copia anterior está en `/home/hiram/.hermes/plugins/ariz-compactacion.2026-11-28.antes`.
+
+| Repositorio | Commit | Hallazgo | Qué cambia |
+| --- | --- | --- | --- |
+| `celulas/strata` | `28b85aaff` | MEDIA, compactación | La diferencia entre el conteo real y el estimado se reparte a medias entre contexto fijo y error proporcional del estimador, y el aviso usa el mismo modelo. Con razón 1.10 lo retenido real pasa de 45,6k a 55,6k de 65,5k, sin aviso falso. Prueba nueva. |
+| `ariz-core` | `40ddac3c` | MEDIA, `encargo.py` | `modelo_admitido`: el lector `hermes` admite `qwen3.8-flash-next-<cuantización>` además de lo fijo. Prueba nueva en `tests/test_encargo_hermes.py`. |
+| `celulas/strata` | `3e970cacd` | BAJA, `strata.sh` y `elegido.yaml` | `elegir` restaura el elegido anterior si el despertar falla; una carpeta no textual, absoluta, con `..` o fuera de `~/.local/share/ariz/modelos` sale con mensaje y código 1; `STRATA_MODEL` y `MODELO_DIR` bastan sin fichero. El elegido vivo pasa a `~/.local/state/ariz/strata/elegido.yaml` y el versionado queda como valor de fábrica. Cuatro pruebas nuevas. |
+| `ariz-core` | `1a7f8930` | BAJA, `elegido.yaml` | `hermes.py` lee el vivo y, sin él, el de fábrica. |
+| `ariz-core` | `460142a5` | Tope | Reajusta párrafos de `docs/20-tres-maquinas.md` (mismas palabras, 35 líneas menos) para que el núcleo siga en su tope de 77,511. |
+
+Sin tocar: el docstring de `hermes.py` (lo restaura `claude/catalogo-correcciones`) y el tope de memoria 46g/52g de `strata.sh`. Quedan sin comprobar con el servicio real lo que ya estaba: `n_ctx`, el id genérico y el disparo con un agente real.
+
