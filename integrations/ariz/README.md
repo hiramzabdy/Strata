@@ -25,6 +25,10 @@ Lo fija `test_strata_sh.py` (`python3 -m unittest integrations/ariz/test_strata_
 - 55 GiB de memoria sin swap, dentro de la caja `ariz-inferencia.slice` de ariz-core (el techo común de todos los
   motores, caché de disco incluida), y al menos 768 MiB de gráfica libres, que exigen pedir 1,152
   (`vram-reserve-mib`);
+- la gráfica es de uno a la vez: `motor` toma el cerrojo que comparten los bancos, ComfyUI y las voces
+  (`~/.local/state/ariz/banco-modelos-20261117/gpu.lock`) y lo tiene mientras Strata está despierto, en la unidad
+  transitoria `ariz-strata-grafica`; `parar` lo suelta. Quien usa Strata como modelo no lo toma. Si está ocupado,
+  espera 10 minutos (`STRATA_CERROJO_ESPERA_S`) y se niega diciendo quién lo tiene;
 - sirve en una red `--internal`, y `motor` se niega si la red tiene salida;
 - el contexto es 262,144, el peldaño `nativo-262k` de Pixel. La salida por defecto es de 32,768 tokens.
   El motor aplica ese valor en los ajustes compartidos al cargar. `despertar` verifica ambos valores en la API.
