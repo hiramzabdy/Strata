@@ -1,7 +1,7 @@
 ---
 id: encargo:strata/2026-11-27-perfil-personal-y-strata-por-defecto
 titulo: Hermes personal de fábrica y Strata con un modelo elegido cambiable
-estado: pendiente
+estado: aprobado
 creado: 2026-11-27
 repositorio: celulas/strata
 abre: false
@@ -13,6 +13,39 @@ turno: operador
 turno_desde: 2026-11-27
 revision: revisado
 esfuerzo: alto
+estimacion_tokens:
+  entrada:
+    operador: codex
+    modelo: gpt-6.2-sol
+    esfuerzo: alto
+    lineas: null
+    plan: plus
+  n: 0
+  estado: sin-base-suficiente
+  tokens:
+    n: 0
+    mediana: null
+    p90: null
+  puntos_ventana:
+    n: 0
+    mediana: null
+    p90: null
+  casos: []
+  excluidos: 0
+  criterio: mismo operador/modelo/esfuerzo/plan; líneas entre 0.5 y 2 veces el pronóstico; p90 rango más próximo
+  limitacion: faltan esfuerzo o líneas pronosticadas
+aprobacion:
+  por: hiram
+  via: sesion
+  en: '2026-11-27T22:40:05+00:00'
+  escalon: 2
+  techo_usd: 0.0
+  caduca_en: '2026-12-04T22:40:05+00:00'
+  huella: sha256:4a31e42126cb10fb16be137fc5ff6aaadd9c019a4ca7c3453cdb92e4c55b0f54
+  ordenes: ba92c9210dfb c95cdb2629e5 f737e7b6b847
+  sesion: claude-2026-11-27-c614cc85
+  head: b2ec64956fdca9f7968363e2dbd2ecbd132ec17e
+  huella_recibo: sha256:58ab6437ddac09d951d49d7577b7c0af711cfc4346a67bb6b3e4b196c19263d8
 ---
 
 # Hermes personal de fábrica y Strata con un modelo elegido cambiable
@@ -91,6 +124,5 @@ python3 -B -m unittest discover -s "$ARIZ_RAIZ/ariz-core/tests" -p test_hermes.p
 
 ## Resumen ejecutivo
 
-<!-- Lo escribe el ejecutor al terminar, y sin él el encargo no se da por
-entregado: qué quedó hecho, qué quedó verificado y con qué evidencia, y qué no
-se hizo y por qué. -->
+Base `b2ec64956` en Strata y `2a7a227b` en ariz-core. En la base pasan 13 pruebas del lanzador y 28 de Hermes.
+La orden `elegido` todavía sale 2. Dos tramos, estimados en 180–280 líneas: selector y carga local, y lectura desde Hermes con verificación del perfil.
