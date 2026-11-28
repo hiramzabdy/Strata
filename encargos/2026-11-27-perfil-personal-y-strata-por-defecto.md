@@ -9,7 +9,7 @@ ejecutor: claude
 modelo: claude-opus-5-5
 coordinador: claude-opus-5-5
 hilo: hermes-en-ariz
-turno: operador
+turno: hiram
 turno_desde: 2026-11-28
 revision: revisado
 esfuerzo: alto
@@ -64,6 +64,17 @@ aprobaciones_anteriores:
     sustituye: '2026-11-27T22:40:05+00:00'
     head_actual: f2a457c57bebdc269889d43e2895a1f596c420ca
   huella_recibo: sha256:43f8a12d5aebe717948cb2bf25d78343c31da4e8c676ff62f2150365b3b52464
+- por: hiram
+  via: sesion
+  en: '2026-11-28T08:30:16+00:00'
+  escalon: 2
+  techo_usd: 0.0
+  caduca_en: '2026-12-05T08:30:16+00:00'
+  huella: sha256:fa5757d70cdd4cd3c85c2f46a3ac8c83442bfd51e717c04fcff77a75092f7fc7
+  ordenes: 46646f347b5a ba92c9210dfb c95cdb2629e5 f737e7b6b847
+  sesion: claude-2026-11-27-d4a6f46a
+  head: d6143d520a3fa568008e4a59c0548a688550d452
+  huella_recibo: sha256:17cea7809ad0491185ecd71170c67149371e0706c1e65ea2a1f8dceae316ed02
 evidencia_verificacion:
 - comando: python3 -m pytest -q integrations/ariz/test_strata_sh.py
   codigo: 0
@@ -74,7 +85,7 @@ evidencia_verificacion:
 - comando: python3 -B -m unittest discover -s "$ARIZ_RAIZ/ariz-core/tests" -p test_hermes.py
   codigo: 0
 entrega:
-  en: '2026-11-28T09:37:39+00:00'
+  en: '2026-11-28T09:53:28+00:00'
   por: claude
   sesion: claude-2026-11-27-d4a6f46a
   sesion_harness: local_2c8ef387-caba-4d24-b411-6b54d4a6f46a
@@ -84,12 +95,14 @@ entrega:
       modificado: false
       declarado: true
     ariz-intelligence:
-      head: ad109fe2aa9054c19e98f825a26a6aa729240ac9
+      head: 42f5c2195f164562bb82a39e44b67eca88d75272
       modificado: true
     celulas/strata:
       head: 2eea1de094bce40856562908e43b89a8899022c2
       modificado: true
       declarado: true
+  fuera_de_alcance:
+  - '(no se pudo calcular): la historia entregada no desciende del HEAD sellado'
 tokens_reales:
   fuente: datos/uso/operadores.jsonl
   por_operador: {}
@@ -111,15 +124,20 @@ relevos:
 aprobacion:
   por: hiram
   via: sesion
-  en: '2026-11-28T08:30:16+00:00'
+  en: '2026-11-28T09:53:21+00:00'
   escalon: 2
   techo_usd: 0.0
-  caduca_en: '2026-12-05T08:30:16+00:00'
-  huella: sha256:fa5757d70cdd4cd3c85c2f46a3ac8c83442bfd51e717c04fcff77a75092f7fc7
+  caduca_en: '2026-12-05T09:53:21+00:00'
+  huella: sha256:5e3b9493d3210a5094862c491ac383d58218c9e0840bf5b78a1b11fbf975cf99
   ordenes: 46646f347b5a ba92c9210dfb c95cdb2629e5 f737e7b6b847
   sesion: claude-2026-11-27-d4a6f46a
-  head: d6143d520a3fa568008e4a59c0548a688550d452
-  huella_recibo: sha256:17cea7809ad0491185ecd71170c67149371e0706c1e65ea2a1f8dceae316ed02
+  head: dbbb4e4867e50d65474f20df35f163064ec85b13
+  resello:
+    razon: 'Hiram, 2026-11-28 03:52 (h-20261128-edf5e180): el tope de salida lo cumple Hermes; Strata da 32k por defecto y acepta lo que le pidan'
+    sustituye: '2026-11-28T08:30:16+00:00'
+    techo_anterior_usd: 0.0
+  huella_recibo: sha256:891ac76532c6084016451ae02c837de541924ec0d7ab37d2c510dd43d100012e
+accion: revisar
 ---
 
 # Hermes personal de fábrica y Strata con un modelo elegido cambiable
@@ -138,7 +156,8 @@ Next Q2_0.
   - un fichero declarado, `integrations/ariz/elegido.yaml`, con la variante y la carpeta de pesos del modelo elegido;
     `strata.sh` lo lee en lugar de llevar `Q2_0` y la carpeta como valores por defecto (`STRATA_MODEL` y `MODELO_DIR`
     siguen sirviendo para una prueba puntual, sin cambiar el elegido);
-  - la carga por defecto pide contexto 262,144 y salida máxima 32,768, y `strata.sh` lo comprueba al despertar con
+  - la carga por defecto pide contexto 262,144 y salida por defecto 32,768 (el tope lo cumple Hermes, su cliente;
+    Strata acepta lo que le pidan: Hiram, 2026-11-28, h-20261128-edf5e180), y `strata.sh` lo comprueba al despertar con
     el `n_ctx` que ya lee;
   - `strata.sh elegir <variante>` comprueba que la carpeta casa con la variante (la comprobación de pesos y pack que
     ya existe), escribe `elegido.yaml` y, si el servicio está en reposo, lo recarga; si está ocupado, deja el cambio
