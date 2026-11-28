@@ -124,5 +124,11 @@ python3 -B -m unittest discover -s "$ARIZ_RAIZ/ariz-core/tests" -p test_hermes.p
 
 ## Resumen ejecutivo
 
-Base `b2ec64956` en Strata y `2a7a227b` en ariz-core. En la base pasan 13 pruebas del lanzador y 28 de Hermes.
-La orden `elegido` todavía sale 2. Dos tramos, estimados en 180–280 líneas: selector y carga local, y lectura desde Hermes con verificación del perfil.
+Base de Strata `b2ec64956` y del núcleo `2a7a227b`. En la base pasaban 13 pruebas del lanzador y 28 de Hermes. `elegido` todavía salía con código 2. Se estimaron dos tramos de 180–280 líneas.
+
+| Tramo | Commit | Líneas | Verificación |
+| --- | --- | --- | --- |
+| Elección y carga local de Strata | `0383eac57` | +283 / −49 | 15 pruebas. Selección inválida rechazada sin cambiar el hash de `elegido.yaml`. El servicio real informa `n_ctx 262144` y salida por defecto `32768`. |
+| Selección desde Hermes Ariz | `26b031e1` | +32 / −32 | 28 pruebas. Una corrida de prueba usa la variante de otro `elegido.yaml`. |
+
+El perfil personal tiene copia previa y usa sólo Strata. Los valores de fábrica de aprobaciones, memoria, curador y skills se compararon con `DEFAULT_CONFIG` de `hermes_cli/config_defaults.py` instalado (revisión `31a161a6d2`). El tope de salida se configura en el proveedor y en la carga de Strata. El compresor instalado mide el disparo en 229,376 tokens. `target_ratio` se aplica a la cola de mensajes recientes, cuyo presupuesto queda limitado a 52,428 tokens. El contexto retenido también incluye el resumen y mensajes protegidos. Queda pendiente decidir si se acepta esa configuración o se amplía el alcance para fijar el objetivo sobre todo el contexto retenido. Falta la revisión independiente de la ficha.
