@@ -481,8 +481,58 @@ class EnReposo(unittest.TestCase):
         self.assertIn("--exit-idle-time=", SCRIPT.read_text())
 
 
-if __name__ == "__main__":
-    unittest.main()
+
+def _hay_systemd_de_usuario() -> bool:
+    r = subprocess.run(["systemctl", "--user", "is-system-running"], capture_output=True, text=True)
+    return r.stdout.strip() in ("running", "degraded")
+
+
+class ElCerrojoDeLaGrafica(unittest.TestCase):
+    """Strata tiene el cerrojo de la gráfica mientras está despierto (Hiram, 2026-11-28): lo toma `motor` (y
+    `preparar`) después de parar lo anterior, lo suelta `parar`, y si otro lo tiene espera y se niega diciendo quién.
+    Lo guarda una unidad transitoria porque systemd mata lo que deja vivo un ExecStartPre."""
+
+    def test_motor_y_preparar_lo_toman_y_parar_lo_suelta(self):
+        t = SCRIPT.read_text()
+        motor = t[t.index("  motor)"):t.index(";;", t.index("  motor)"))]
+        self.assertLess(motor.index("    parar\n"), motor.index("tomar_grafica"))
+        self.assertLess(motor.index("tomar_grafica"), motor.index("docker run"))
+        preparar = t[t.index("  preparar)"):t.index(";;", t.index("  preparar)"))]
+        self.assertLess(preparar.index("parar; tomar_grafica"), preparar.index("docker run"))
+        parar = t[t.index("parar() {"):t.index("}", t.index("parar() {"))]
+        self.assertIn("soltar_grafica", parar)
+        self.assertIn("banco-modelos-20261117/gpu.lock", variable("CERROJO"))
+        self.assertEqual(variable("CERROJO_ESPERA_S"), "600")
+
+    @unittest.skipUnless(shutil.which("systemd-run") and _hay_systemd_de_usuario(), "sin systemd de usuario")
+    def test_lo_tiene_mientras_vive_y_se_niega_si_esta_ocupado(self):
+        t = SCRIPT.read_text()
+        funciones = t[t.index("CERROJO=${STRATA_CERROJO"):t.index("parar() {")]
+        with tempfile.TemporaryDirectory() as d:
+            cerrojo = str(Path(d) / "gpu.lock")
+            unidad = f"prueba-cerrojo-strata-{os.getpid()}"
+            env = {**os.environ, "STRATA_CERROJO": cerrojo, "STRATA_CERROJO_UNIDAD": unidad,
+                   "STRATA_CERROJO_ESPERA_S": "1"}
+            correr = lambda orden: subprocess.run(["bash", "-euo", "pipefail", "-c", funciones + orden],
+                                                  capture_output=True, text=True, env=env, timeout=60)
+            libre = lambda: subprocess.run(["flock", "-n", cerrojo, "true"]).returncode == 0
+            try:
+                r = correr("tomar_grafica")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertFalse(libre())                    # sigue tomado cuando tomar_grafica ya salió
+                self.assertEqual(correr("soltar_grafica").returncode, 0)
+                self.assertTrue(libre())
+                with open(cerrojo, "a") as f:                # otro lo tiene: espera 1 s y se niega diciendo quién
+                    import fcntl
+                    fcntl.flock(f, fcntl.LOCK_EX)
+                    r = correr("tomar_grafica")
+                    self.assertEqual(r.returncode, 1)
+                    self.assertIn("ocupada", r.stderr)
+                    self.assertIn(f"{os.getpid()}:", r.stderr)
+                self.assertTrue(libre())                     # la espera propia no se queda con él
+            finally:
+                subprocess.run(["systemctl", "--user", "stop", unidad], capture_output=True)
+
 
 
 class LaRutaFijaEsDeQ2_0(unittest.TestCase):
@@ -523,3 +573,7 @@ class LaRutaFijaEsDeQ2_0(unittest.TestCase):
                            "Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00002-of-00002.gguf")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("pasa", r.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

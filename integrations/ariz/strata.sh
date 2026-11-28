@@ -36,7 +36,51 @@
 set -euo pipefail
 
 NOMBRE=strata-banco
-parar() { docker stop -t 120 "$NOMBRE" >/dev/null 2>&1 || true; docker rm "$NOMBRE" >/dev/null 2>&1 || true; }
+# El cerrojo de la gráfica: el flock que comparten los bancos, ComfyUI y las voces (uno a la vez en la gráfica).
+# Strata lo tiene mientras está despierto, desde `motor` hasta `parar`. Lo guarda una unidad transitoria de usuario
+# (CERROJO_UNIDAD, un `flock … sleep infinity`), porque systemd mata lo que deja vivo un ExecStartPre y `motor` sale
+# en cuanto el modelo responde. Quien usa Strata como modelo no lo toma: lo toma Strata al despertar. Si está
+# ocupado, espera CERROJO_ESPERA_S y se niega diciendo quién lo tiene.
+CERROJO=${STRATA_CERROJO:-$HOME/.local/state/ariz/banco-modelos-20261117/gpu.lock}
+CERROJO_ESPERA_S=${STRATA_CERROJO_ESPERA_S:-600}
+CERROJO_UNIDAD=${STRATA_CERROJO_UNIDAD:-ariz-strata-grafica}
+soltar_grafica() { systemctl --user stop "$CERROJO_UNIDAD" >/dev/null 2>&1 || true; }
+quien_tiene_la_grafica() {   # los procesos que tienen abierto el cerrojo (sólo se ven los del usuario)
+  local f
+  for f in /proc/[0-9]*/fd/*; do
+    [[ $(readlink -- "$f" 2>/dev/null) == "$CERROJO" ]] || continue
+    f=${f#/proc/}; f=${f%%/*}
+    printf '  %s: %s\n' "$f" "$(tr '\0' ' ' < "/proc/$f/cmdline" 2>/dev/null | cut -c1-120)"
+  done | sort -u
+}
+grafica_tomada() {   # la unidad tiene ya su `sleep`: flock lo lanza sólo con el cerrojo en la mano
+  local cg; cg=$(systemctl --user show -p ControlGroup --value "$CERROJO_UNIDAD" 2>/dev/null) || return 1
+  [[ -n $cg ]] && grep -q . "/sys/fs/cgroup$cg/cgroup.procs" 2>/dev/null || return 1
+  local n; n=$(wc -l < "/sys/fs/cgroup$cg/cgroup.procs"); (( n >= 2 ))
+}
+tomar_grafica() {
+  [[ $CERROJO_ESPERA_S =~ ^[0-9]+$ ]] || { echo "STRATA_CERROJO_ESPERA_S no es un número" >&2; exit 2; }
+  soltar_grafica
+  mkdir -p -- "$(dirname -- "$CERROJO")"; touch -- "$CERROJO"
+  if ! flock -n "$CERROJO" true; then
+    echo "La gráfica está ocupada; espero hasta $CERROJO_ESPERA_S s. La tiene:" >&2; quien_tiene_la_grafica >&2
+  fi
+  systemd-run --user --quiet --collect --unit="$CERROJO_UNIDAD" \
+    flock -w "$CERROJO_ESPERA_S" "$CERROJO" sleep infinity
+  local fin=$(( SECONDS + CERROJO_ESPERA_S + 5 ))
+  until grafica_tomada; do
+    if ! systemctl --user is-active --quiet "$CERROJO_UNIDAD" || (( SECONDS > fin )); then
+      soltar_grafica   # antes de mirar quién la tiene, para no contar la espera propia
+      echo "Strata no arranca: la gráfica sigue ocupada tras $CERROJO_ESPERA_S s ($CERROJO). La tiene:" >&2
+      quien_tiene_la_grafica >&2; exit 1
+    fi
+    sleep 0.2
+  done
+}
+parar() {
+  docker stop -t 120 "$NOMBRE" >/dev/null 2>&1 || true; docker rm "$NOMBRE" >/dev/null 2>&1 || true
+  soltar_grafica
+}
 # ExecStopPost debe poder limpiar aunque falte o no valide el fichero de selección.
 if [[ ${1:-} == parar ]]; then parar; exit; fi
 
@@ -347,7 +391,7 @@ PY
   preparar)   # fase 1, a mano: la única con red
     [[ -f $PREPARADO && -f $PREPARADO_PROPIO ]] && { echo "Ya preparado ($PREPARADO)."; exit 0; }
     systemctl --user stop ariz-strata.service 2>/dev/null || true
-    comprobar; parar
+    comprobar; parar; tomar_grafica
     echo "Preparando (con red, sin puertos). Puede tardar; progreso: docker logs -f $NOMBRE"
     docker run -d --name "$NOMBRE" "${comun[@]}" "$IMAGEN" >/dev/null
     for _ in $(seq 1 1080); do   # hasta 90 minutos
@@ -365,6 +409,7 @@ PY
     install -d -m 700 "$(dirname "$LLAVE_CLIENTE")"
     install -m 600 "$DATOS/api_key" "$LLAVE_CLIENTE"
     parar
+    tomar_grafica
     poner_borrador
     docker run -d --name "$NOMBRE" --network "$RED" "${comun[@]}" "$IMAGEN" >/dev/null
     IP=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$RED\").IPAddress}}" "$NOMBRE")
