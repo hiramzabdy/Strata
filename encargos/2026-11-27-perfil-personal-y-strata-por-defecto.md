@@ -1,7 +1,7 @@
 ---
 id: encargo:strata/2026-11-27-perfil-personal-y-strata-por-defecto
 titulo: Hermes personal de fábrica y Strata con un modelo elegido cambiable
-estado: pendiente
+estado: aprobado
 creado: 2026-11-27
 repositorio: celulas/strata
 abre: false
@@ -16,11 +16,11 @@ revision: revisado
 esfuerzo: alto
 estimacion_tokens:
   entrada:
-    operador: codex
-    modelo: gpt-6.2-sol
+    operador: claude
+    modelo: claude-opus-5-5
     esfuerzo: alto
     lineas: 200
-    plan: plus
+    plan: max
   n: 0
   estado: sin-base-suficiente
   tokens:
@@ -32,7 +32,7 @@ estimacion_tokens:
     mediana: null
     p90: null
   casos: []
-  excluidos: 0
+  excluidos: 1
   criterio: mismo operador/modelo/esfuerzo/plan; líneas entre 0.5 y 2 veces el pronóstico; p90 rango más próximo
   limitacion: menos de cinco casos similares
 lineas_estimadas: 200
@@ -106,6 +106,18 @@ relevos:
   por: claude
   en: '2026-11-28T08:19:53+00:00'
   razon: 'Hiram, 2026-11-28 01:29 (h-20261128-438c8d88): Codex sólo revisa esta semana; las correcciones las hace Claude con un subagente y Codex revisa.'
+aprobacion:
+  por: hiram
+  via: sesion
+  en: '2026-11-28T08:30:16+00:00'
+  escalon: 2
+  techo_usd: 0.0
+  caduca_en: '2026-12-05T08:30:16+00:00'
+  huella: sha256:fa5757d70cdd4cd3c85c2f46a3ac8c83442bfd51e717c04fcff77a75092f7fc7
+  ordenes: 46646f347b5a ba92c9210dfb c95cdb2629e5 f737e7b6b847
+  sesion: claude-2026-11-27-d4a6f46a
+  head: d6143d520a3fa568008e4a59c0548a688550d452
+  huella_recibo: sha256:17cea7809ad0491185ecd71170c67149371e0706c1e65ea2a1f8dceae316ed02
 ---
 
 # Hermes personal de fábrica y Strata con un modelo elegido cambiable
