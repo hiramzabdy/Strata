@@ -1,7 +1,7 @@
 ---
 id: encargo:strata/2026-11-27-perfil-personal-y-strata-por-defecto
 titulo: Hermes personal de fábrica y Strata con un modelo elegido cambiable
-estado: aprobado
+estado: entregado
 creado: 2026-11-27
 repositorio: celulas/strata
 abre: false
@@ -65,6 +65,39 @@ aprobaciones_anteriores:
   sesion: claude-2026-11-27-c614cc85
   head: b2ec64956fdca9f7968363e2dbd2ecbd132ec17e
   huella_recibo: sha256:58ab6437ddac09d951d49d7577b7c0af711cfc4346a67bb6b3e4b196c19263d8
+evidencia_verificacion:
+- comando: python3 -m pytest -q integrations/ariz/test_strata_sh.py
+  codigo: 0
+- comando: bash integrations/ariz/strata.sh elegido
+  codigo: 0
+- comando: python3 -B -m pytest -q integrations/ariz/test_hermes_compactacion.py
+  codigo: 0
+- comando: python3 -B -m unittest discover -s "$ARIZ_RAIZ/ariz-core/tests" -p test_hermes.py
+  codigo: 0
+entrega:
+  en: '2026-11-28T01:01:48+00:00'
+  por: codex
+  sesion: codex-2026-11-27-fbfefa93
+  sesion_harness: 01a21f93-f87a-7670-977e-b090fbfefa93
+  repositorios:
+    ariz-core:
+      head: 26b031e1d36414c5a3d7d0efe6c42256f61c86ad
+      modificado: false
+      declarado: true
+    celulas/strata:
+      head: a252b9478f0c8dccf674949777d157f710b14f54
+      modificado: true
+      declarado: true
+tokens_reales:
+  fuente: datos/uso/operadores.jsonl
+  por_operador: {}
+  procesados: 0
+  sesiones: []
+  sin_atribuir: []
+  sin_medida:
+  - 01a21f93-f87a-7670-977e-b090fbfefa93
+  - codex-2026-11-27-fbfefa93
+  atribucion: sesiones enlazadas y descendientes con padre acreditado; otras sesiones no se atribuyen
 ---
 
 # Hermes personal de fábrica y Strata con un modelo elegido cambiable
@@ -160,5 +193,6 @@ Base de Strata `b2ec64956` y del núcleo `2a7a227b`. En la base pasaban 13 prueb
 | --- | --- | --- | --- |
 | Elección y carga local de Strata | `0383eac57` | +283 / −49 | 15 pruebas. Selección inválida rechazada sin cambiar el hash de `elegido.yaml`. El servicio real informa `n_ctx 262144` y salida por defecto `32768`. |
 | Selección desde Hermes Ariz | `26b031e1` | +32 / −32 | 28 pruebas. Una corrida de prueba usa la variante de otro `elegido.yaml`. |
+| Compactación del contexto total | `a252b9478` | +191 | 2 pruebas. En el diálogo sintético de 235,405 tokens quedaron 64,074 estimados con el nuevo motor y 91,234 con el de fábrica. Una petición indivisible se conservó y se informó el exceso. |
 
-El perfil personal tiene copia previa y usa sólo Strata. Los valores de fábrica de aprobaciones, memoria, curador y skills se compararon con `DEFAULT_CONFIG` de `hermes_cli/config_defaults.py` instalado (revisión `31a161a6d2`). El tope de salida se configura en el proveedor y en la carga de Strata. El compresor instalado mide el disparo en 229,376 tokens. `target_ratio` se aplica a la cola de mensajes recientes, cuyo presupuesto queda limitado a 52,428 tokens. El contexto retenido también incluye el resumen y mensajes protegidos. Queda pendiente decidir si se acepta esa configuración o se amplía el alcance para fijar el objetivo sobre todo el contexto retenido. Falta la revisión independiente de la ficha.
+El perfil por defecto carga `ariz-compactacion` con disparo a 229,376 y objetivo de 65,536 tokens totales estimados. El tope de salida es 32,768 en Hermes y Strata. Las rutas principal, auxiliares y de delegación se fijaron a Strata. Aprobaciones, memoria, curador y skills coinciden con `DEFAULT_CONFIG` de `hermes_cli/config_defaults.py` de Hermes Agent instalado el día de la prueba, con HEAD fechado el 2026-11-23. La copia anterior sigue junto al perfil con permisos 0600. Queda la revisión independiente de la ficha.
