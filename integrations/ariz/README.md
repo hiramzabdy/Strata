@@ -44,6 +44,21 @@ otro volumen de datos y otra marca; `MODELO_DIR` tiene que ser, por su destino r
 
 La preparación del pack necesita red y se hace a mano, una vez (`strata.sh preparar`); el servicio nunca la hace.
 
+## Compactación de Hermes
+
+El perfil personal usa el motor de contexto `ariz-compactacion`. Se instala enlazando la carpeta
+[`hermes-compactacion`](hermes-compactacion) en el directorio de plugins del perfil. En la configuración de Hermes,
+`context.engine` lo activa y `context.retained_tokens: 65536` fija el objetivo total. Hermes sigue disparando la
+compactación a 229,376 tokens, reservando espacio para el resumen, la cabecera y los esquemas fuera del diálogo. El
+registro muestra la estimación posterior y avisa si las entradas protegidas hacen que supere el objetivo. Para
+volver al motor de fábrica, usa `context.engine: compressor`.
+
+En un perfil exclusivamente local, apunta las tareas de `auxiliary` y la delegación al mismo proveedor local.
+El modo `auto` de las tareas auxiliares puede buscar otro proveedor si falla la ruta principal.
+
+`python3 -B -m pytest -q integrations/ariz/test_hermes_compactacion.py` prueba la carga y la compactación con un
+perfil temporal y un resumen simulado. Usa `HERMES_FUENTE` si Hermes Agent vive en otro checkout.
+
 ## Medido a 262,144 (Q2_0)
 
 | | En reposo, recién cargado | Con 224,290 tokens de entrada |
