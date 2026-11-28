@@ -1,0 +1,42 @@
+ficha: encargo:strata/2026-11-27-perfil-personal-y-strata-por-defecto
+commit: 89b7a5f50
+nucleo: 26b031e1
+revisor:
+  modelo: claude-opus-5-5
+  esfuerzo: alto
+  sesion: claude-2026-11-27-d4a6f46a
+terminado: '2026-11-28T06:10:00Z'
+veredicto: no pasa
+verificacion:
+- comando: python3 -m pytest -q integrations/ariz/test_strata_sh.py
+  codigo: 0
+- comando: bash integrations/ariz/strata.sh elegido
+  codigo: 0
+- comando: python3 -B -m pytest -q integrations/ariz/test_hermes_compactacion.py
+  codigo: 0
+- comando: python3 -B -m unittest discover -s "$ARIZ_RAIZ/ariz-core/tests" -p test_hermes.py
+  codigo: 0
+  nota: sale 1 si ARIZ_RAIZ no está definido (busca en /ariz-core/tests)
+hallazgos:
+- gravedad: ALTA
+  donde: ariz-core/sync_runtime.py:1066 (hermes_solo_local)
+  que: el config.yaml de fábrica trae escalares en auxiliary; la guarda los trataba como bloques, fallaba con AttributeError y abortaba todo sync_runtime (ningún contrato ni skill se instalaba; con --apply retiraba antes SOUL.md y las skills de ~/.hermes)
+  estado: corregido por la coordinadora en ariz-core 271ba7dd (sólo bloques; openrouter_model no vacío cuenta como salida)
+- gravedad: MEDIA
+  donde: integrations/ariz/hermes-compactacion/__init__.py:58
+  que: externos resta un conteo real (current_tokens) menos uno aproximado; todo el error del tokenizador se carga como contexto fijo
+  escenario: con razón real/aproximada 1.10 en un diálogo de ~230k, externos sale en 23,077, la cola cae al mínimo (10 mensajes) y avisa 85,021 por encima del objetivo cuando lo retenido real sería ~42,752. La prueba sólo cubre la razón 1.0
+- gravedad: MEDIA
+  donde: ariz-core/scripts/encargo.py:74
+  que: admite fijo qwen3.8-flash-next-q2_0 para el lector hermes; tras un elegir a otra variante, hermes.py registra otro modelo y la validación de cifras (~1627) rechaza la revisión
+- gravedad: BAJA
+  que:
+  - strata.sh:262-288, elegir escribe y luego despierta sin vuelta atrás; un despertar fallido deja escrito el elegido nuevo
+  - strata.sh:52, carpeta no textual da traza AttributeError sin capturar; acepta carpeta absoluta o con ..
+  - STRATA_MODEL/MODELO_DIR no sirven para una prueba puntual si elegido.yaml falta
+  - elegido.yaml versionado, un elegir ensucia el repositorio y un checkout revierte la elección
+  - 26b031e1 borró la docstring del módulo hermes.py (diseño de la jaula) y comentarios, fuera de alcance
+sin_comprobar:
+- n_ctx 262,144 en el servicio real (no se despertó Strata)
+- si Strata acepta el id genérico qwen3.8-flash-next
+- el disparo con un agente real (con max_tokens el umbral bajaría a 200,704)

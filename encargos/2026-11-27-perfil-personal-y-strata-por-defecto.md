@@ -1,7 +1,7 @@
 ---
 id: encargo:strata/2026-11-27-perfil-personal-y-strata-por-defecto
 titulo: Hermes personal de fábrica y Strata con un modelo elegido cambiable
-estado: entregado
+estado: en-curso
 creado: 2026-11-27
 repositorio: celulas/strata
 abre: false
@@ -11,6 +11,7 @@ coordinador: claude-opus-5-5
 hilo: hermes-en-ariz
 turno: operador
 turno_desde: 2026-11-27
+turno_detalle: 'Claude revisó esta entrega el 2026-11-28 (no pasa): el ALTA de la guarda ya está corregido en ariz-core 271ba7dd; Codex corrige los dos MEDIA y los BAJA de encargos/anexos/2026-11-27-perfil-personal-y-strata-por-defecto/revision-claude-2026-11-28.yaml y la vuelve a entregar'
 revision: revisado
 esfuerzo: alto
 estimacion_tokens:
