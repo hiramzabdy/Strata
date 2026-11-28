@@ -221,6 +221,12 @@ class ElEncierroSeConserva(unittest.TestCase):
             p = subprocess.run(["bash", "-c", cabeza, str(SCRIPT)], capture_output=True, text=True, env={**limpio, var: valor})
             self.assertEqual(p.returncode, 2, (var, valor))
 
+    def test_la_salida_de_32768_se_documenta_como_valor_por_defecto_no_como_techo(self):
+        # Revisión de Codex del 2026-11-28, C2: el servidor acepta un máximo mayor y strata.sh no puede impedirlo.
+        readme = (SCRIPT.parent / "README.md").read_text(encoding="utf-8")
+        self.assertRegex(readme, r"(?s)\*\*Límite:\*\* 32,768 .*no un techo")
+        self.assertIn("max_tokens: 40000", readme)
+
     def test_el_lanzador_es_bash_valido_y_pide_orden(self):
         subprocess.run(["bash", "-n", str(SCRIPT)], check=True)
         p = subprocess.run(["bash", str(SCRIPT)], capture_output=True, text=True)

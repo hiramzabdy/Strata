@@ -27,6 +27,10 @@ Lo fija `test_strata_sh.py` (`python3 -m unittest integrations/ariz/test_strata_
 - sirve en una red `--internal`, y `motor` se niega si la red tiene salida;
 - el contexto es 262,144, el peldaño `nativo-262k` de Pixel. La salida por defecto es de 32,768 tokens.
   El motor aplica ese valor en los ajustes compartidos al cargar. `despertar` verifica ambos valores en la API.
+  **Límite:** 32,768 es el valor que se aplica a una petición que no trae máximo, no un techo. El servidor de Strata
+  deja que el cliente pida más (`max_tokens: 40000` llegó al motor con 40,000; revisión de Codex del 2026-11-28, C2) y
+  no tiene ningún ajuste de tope por petición: hacerlo cumplir pide cambiar el servidor de Strata o poner un proxy
+  delante. Hoy el tope de 32,768 lo mantiene el cliente, Hermes, con `providers.strata.extra_body.max_tokens`.
 
 ## Cambiar de variante
 
