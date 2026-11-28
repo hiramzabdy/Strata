@@ -30,11 +30,16 @@ Lo fija `test_strata_sh.py` (`python3 -m unittest integrations/ariz/test_strata_
 
 ## Cambiar de variante
 
-`elegido.yaml` guarda la variante y la carpeta de los pesos. Una ruta relativa se resuelve desde el directorio
-personal. La selección inicial es Q2_0. `elegir` busca la carpeta de la variante junto a la ya declarada y
+`elegido.yaml` guarda la variante y la carpeta de los pesos, que tiene que ser relativa al directorio personal, sin `..`
+y dentro de `.local/share/ariz/modelos`; un fichero que no cumple sale con mensaje y código 1. Hay dos: el de fábrica,
+versionado junto a `strata.sh` (Q2_0), y el vivo, `~/.local/state/ariz/strata/elegido.yaml` (`ARIZ_STRATA_ELEGIDO` lo
+cambia para las pruebas), que escribe `elegir` y manda si existe. Así `elegir` no ensucia el repositorio y un checkout
+no revierte la elección; borrar el vivo vuelve al de fábrica. `hermes.py` de `ariz-core` lee los mismos dos sitios.
+`elegir` busca la carpeta de la variante en esa carpeta de modelos y
 comprueba los dos fragmentos GGUF y el pack preparado antes de guardar. Si el servicio está descargado, lo
-despierta. Si sigue cargado o está arrancando, aplica la selección la próxima vez que cargue, cuando el socket
-haya terminado de servir las conexiones activas.
+despierta, y si el despertar falla restaura el elegido anterior (o el de fábrica) y sale con 1. Si sigue cargado o
+está arrancando, aplica la selección la próxima vez que cargue, cuando el socket haya terminado de servir las
+conexiones activas.
 
 Hoy sólo está en disco Q2_0, en `~/.local/share/ariz/modelos/qwen3.8-flash-next-gsq-rco-q2_0`, con su volumen de
 datos (`strata-datos`): las variantes de las eliminatorias (IQ3_S, IQ3_XXS, IQ2_XS, la sin censura, Coder) se borraron
@@ -47,7 +52,8 @@ por digest), `STRATA_FAMILIA` (`qwen` o `coder`) y `STRATA_BORRADOR`. Esas varia
 la ejecución puntual. `elegir` usa la familia Qwen y la carpeta de la configuración declarada.
 Strata guarda el pack por cuantización, así que `STRATA_MODEL` admite un sufijo (`IQ2_XS.abliterated-sc117`) que da
 otro volumen de datos y otra marca; `MODELO_DIR` tiene que ser, por su destino real, la carpeta de esa variante.
-`STRATA_MODEL`, `MODELO_DIR`, `STRATA_FAMILIA` y `STRATA_MEMORIA` mandan sobre `elegido.yaml` y `strata.sh` avisa
+`STRATA_MODEL`, `MODELO_DIR`, `STRATA_FAMILIA` y `STRATA_MEMORIA` mandan sobre `elegido.yaml` (con las dos primeras basta
+aunque el fichero falte) y `strata.sh` avisa
 de cada una: puestas en el entorno del gestor de systemd cambiaban el modelo del servicio sin que se viera desde
 fuera, porque `/v1/models` da el mismo nombre para todas las variantes.
 

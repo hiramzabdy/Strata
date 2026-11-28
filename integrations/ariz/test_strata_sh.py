@@ -29,6 +29,18 @@ DATOS_BASE = str(Path.home() / ".local/share/ariz/strata-datos")
 MODELO = str(Path.home() / ".local/share/ariz/modelos/qwen3.8-flash-next-gsq-rco-q2_0")
 
 
+def setUpModule():
+    """El elegido vivo (~/.local/state/ariz/strata) no puede cambiar lo que miden estas pruebas."""
+    global _vacio
+    _vacio = tempfile.TemporaryDirectory()
+    os.environ["ARIZ_STRATA_ELEGIDO"] = str(Path(_vacio.name) / "sin-vivo.yaml")
+
+
+def tearDownModule():
+    os.environ.pop("ARIZ_STRATA_ELEGIDO", None)
+    _vacio.cleanup()
+
+
 def variable(nombre: str) -> str:
     """El valor por defecto de una variable del lanzador: `X=${STRATA_X:-valor}` o `X=valor`."""
     m = re.search(rf"^{nombre}=(?:\$\{{\w+:-([^}}]+)\}}|(\S+))", SCRIPT.read_text(), re.M)
@@ -220,15 +232,17 @@ class ModeloElegido(unittest.TestCase):
         base = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.script = base / SCRIPT.name
         shutil.copyfile(SCRIPT, self.script)
-        self.elegido = base / "elegido.yaml"
-        self.elegido.write_text("variante: Q2_0\ncarpeta: modelos/qwen3.8-flash-next-gsq-rco-q2_0\n")
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith("STRATA_") and k != "MODELO_DIR"}
+        self.fabrica = base / "elegido.yaml"
+        self.fabrica.write_text("variante: Q2_0\ncarpeta: .local/share/ariz/modelos/qwen3.8-flash-next-gsq-rco-q2_0\n")
+        self.elegido = base / ".local/state/ariz/strata/elegido.yaml"   # el vivo, que escribe `elegir`
+        self.env = {k: v for k, v in os.environ.items()
+                    if not k.startswith("STRATA_") and k not in ("MODELO_DIR", "ARIZ_STRATA_ELEGIDO")}
         self.env["HOME"] = str(base)
         self.systemctl = base / "systemctl"
-        self.systemctl.write_text("#!/bin/sh\necho active\n")
+        self.systemctl.write_text('#!/bin/sh\necho "${SYSTEMCTL_ESTADO:-active}"\n')
         self.systemctl.chmod(0o755)
         self.env["PATH"] = f"{base}:{self.env['PATH']}"
-        self.pesos = base / "modelos/qwen3.8-flash-next-gsq-rco-iq3_xxs"
+        self.pesos = base / ".local/share/ariz/modelos/qwen3.8-flash-next-gsq-rco-iq3_xxs"
         self.pesos.mkdir(parents=True)
         self.datos = base / ".local/share/ariz/strata-datos"
         self.pack = self.datos / "Strata-data/packs/iq3_xxs"
@@ -242,7 +256,7 @@ class ModeloElegido(unittest.TestCase):
                               env={**self.env, **env}, timeout=5)
 
     def test_elegir_exige_pesos_y_pack_y_difiere_la_carga_activa(self):
-        antes = self.elegido.read_bytes()
+        antes = self.fabrica.read_bytes()
         self.assertIn("Q2_0", self.ejecutar("elegido", STRATA_MODEL="IQ3_XXS").stdout)
         self.assertNotEqual(self.ejecutar("elegir", "IQ2_XS", MODELO_DIR=str(self.pesos)).returncode, 0)
         (self.pesos / "x-00002-of-00002.gguf").write_text("peso")
@@ -250,12 +264,63 @@ class ModeloElegido(unittest.TestCase):
         (self.pesos / "x-00001-of-00002.gguf").write_text("peso")
         (self.datos / ".preparado-IQ3_XXS").touch()
         self.assertNotEqual(self.ejecutar("elegir", "IQ3_XXS").returncode, 0)
-        self.assertEqual(self.elegido.read_bytes(), antes)
+        self.assertFalse(self.elegido.exists())   # lo rechazado no escribe nada
         for fichero in ("dense.bin", "experts.bin", "index.txt"):
             (self.pack / fichero).write_text("pack")
         r = self.ejecutar("elegir", "IQ3_XXS")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("siguiente carga", r.stdout)
+        self.assertEqual(self.ejecutar("elegido").stdout.strip(), f"IQ3_XXS {self.pesos}")
+        self.assertEqual(self.fabrica.read_bytes(), antes)   # el versionado no se toca: el repositorio queda limpio
+        self.assertIn("IQ3_XXS", self.elegido.read_text())
+
+    def preparar_iq3_xxs(self):
+        for fragmento in ("x-00001-of-00002.gguf", "x-00002-of-00002.gguf"):
+            (self.pesos / fragmento).write_text("peso")
+        (self.datos / ".preparado-IQ3_XXS").touch()
+        for fichero in ("dense.bin", "experts.bin", "index.txt"):
+            (self.pack / fichero).write_text("pack")
+
+    def test_un_despertar_fallido_restaura_el_elegido_anterior(self):
+        self.preparar_iq3_xxs()
+        fallo = dict(SYSTEMCTL_ESTADO="inactive", STRATA_PUERTO="1", STRATA_CARGA_S="1")
+        r = self.ejecutar("elegir", "IQ3_XXS", **fallo)   # sin elegido vivo previo: vuelve el de fábrica
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("queda el elegido anterior", r.stderr)
+        self.assertFalse(self.elegido.exists())
+        self.assertIn("Q2_0", self.ejecutar("elegido").stdout)
+        previo = "variante: Q2_0\ncarpeta: .local/share/ariz/modelos/qwen3.8-flash-next-gsq-rco-q2_0\n# vivo\n"
+        self.elegido.parent.mkdir(parents=True, exist_ok=True)
+        self.elegido.write_text(previo)
+        self.assertEqual(self.ejecutar("elegir", "IQ3_XXS", **fallo).returncode, 1)
+        self.assertEqual(self.elegido.read_text(), previo)   # con vivo previo, vuelve el mismo
+        self.assertEqual(list(self.elegido.parent.glob("*previo*")), [])
+
+    def test_una_carpeta_no_valida_sale_con_mensaje_y_codigo_1(self):
+        for carpeta in ("5", "[a, b]", "null", "/etc", ".local/share/ariz/modelos/../../x", "modelos/otra", ".local/share/ariz/modelos"):
+            self.fabrica.write_text(f"variante: Q2_0\ncarpeta: {carpeta}\n")
+            r = self.ejecutar("elegido")
+            self.assertEqual(r.returncode, 1, carpeta)
+            self.assertIn("No se pudo leer el modelo elegido", r.stderr)
+            self.assertNotIn("Traceback", r.stderr)
+        self.fabrica.write_text("variante: 5\ncarpeta: x\n")
+        self.assertEqual(self.ejecutar("elegido").returncode, 1)
+
+    def test_una_prueba_puntual_no_necesita_el_fichero_elegido(self):
+        self.fabrica.unlink()
+        r = self.ejecutar("elegido")
+        self.assertEqual((r.returncode, "No se pudo leer el modelo elegido" in r.stderr), (1, True))
+        t = self.script.read_text()
+        cabeza = t[:t.index("comun=(")] + 'echo "$VARIANTE|$MODELO"\n'
+        puntual = lambda **env: subprocess.run(["bash", "-c", cabeza, str(self.script)], capture_output=True, text=True,
+                                               env={**self.env, **env}, timeout=5)
+        r = puntual(STRATA_MODEL="IQ3_XXS", MODELO_DIR=str(self.pesos))
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, f"IQ3_XXS|{self.pesos}"), r.stderr)
+        for env in ({"STRATA_MODEL": "IQ3_XXS"}, {"MODELO_DIR": str(self.pesos)}, {}):
+            self.assertEqual(puntual(**env).returncode, 1, env)   # a medias, o sin nada, sigue siendo un error
+        # Un vivo bien formado sirve aunque el de fábrica falte.
+        self.elegido.parent.mkdir(parents=True, exist_ok=True)
+        self.elegido.write_text("variante: IQ3_XXS\ncarpeta: .local/share/ariz/modelos/qwen3.8-flash-next-gsq-rco-iq3_xxs\n")
         self.assertEqual(self.ejecutar("elegido").stdout.strip(), f"IQ3_XXS {self.pesos}")
 
     def test_despertar_verifica_contexto_y_salida(self):

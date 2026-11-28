@@ -21,7 +21,7 @@
 # Qué aísla (lo fija integrations/ariz/test_strata_sh.py):
 #   - imagen fijada por digest (0.2.23-cuda13, publicada en ghcr.io por el repositorio Niko1221/Strata; la unidad de
 #     ariz-core la declara también con STRATA_IMAGEN, que manda);
-#   - el modelo elegido (elegido.yaml; hoy Q2_0), montado en SÓLO LECTURA; la carpeta personal no se monta; sólo se escribe en
+#   - el modelo elegido (elegido.yaml, el vivo de ~/.local/state/ariz/strata o el de fábrica; hoy Q2_0), montado en SÓLO LECTURA; la carpeta personal no se monta; sólo se escribe en
 #     $HOME/.local/share/ariz/strata-datos (el «pack» que prepara Strata, unos 38 GB, y su capa MTP);
 #   - sin capacidades de Linux, sin escalar privilegios, con tope de procesos y de memoria (46 GB sin swap: deja
 #     siempre 16 GB al sistema) y 768 MiB de gráfica libres de verdad, como recomienda Strata (aviso #2065):
@@ -39,9 +39,15 @@ parar() { docker stop -t 120 "$NOMBRE" >/dev/null 2>&1 || true; docker rm "$NOMB
 # ExecStopPost debe poder limpiar aunque falte o no valide el fichero de selección.
 if [[ ${1:-} == parar ]]; then parar; exit; fi
 
-ELEGIDO=$(dirname -- "$0")/elegido.yaml
-seleccion=$(python3 - "$ELEGIDO" <<'PY'
-from pathlib import Path
+# Dos ficheros con la misma forma: el de fábrica, versionado junto a este script, y el vivo, que escribe `elegir`; así un
+# `elegir` no ensucia el repositorio y un checkout no revierte la elección. Manda el vivo si existe. `ariz-core`
+# (hermes.py) lee los mismos dos sitios. ARIZ_STRATA_ELEGIDO cambia el vivo (para las pruebas).
+FABRICA=$(dirname -- "$0")/elegido.yaml
+ELEGIDO=${ARIZ_STRATA_ELEGIDO:-$HOME/.local/state/ariz/strata/elegido.yaml}
+MODELOS_BASE=.local/share/ariz/modelos   # la carpeta de modelos declarada: ahí viven todas las `carpeta`
+leer_elegido() {
+  python3 - "$1" "$MODELOS_BASE" <<'PY'
+from pathlib import Path, PurePosixPath
 import re
 import sys
 
@@ -50,24 +56,37 @@ import yaml
 try:
     datos = yaml.safe_load(Path(sys.argv[1]).read_text(encoding="utf-8"))
     variante, carpeta = datos["variante"], datos["carpeta"]
-    if not re.fullmatch(r"[A-Z0-9_]+(\.[a-z0-9-]+)?", variante) or not carpeta.strip() or "\n" in carpeta:
+    if not isinstance(variante, str) or not isinstance(carpeta, str):
+        raise ValueError("variante y carpeta tienen que ser texto")
+    ruta, base = PurePosixPath(carpeta), PurePosixPath(sys.argv[2])
+    if not re.fullmatch(r"[A-Z0-9_]+(\.[a-z0-9-]+)?", variante) or "\n" in carpeta:
         raise ValueError("variante o carpeta no válida")
+    if ruta.is_absolute() or ".." in ruta.parts or ruta == base or not ruta.is_relative_to(base):
+        raise ValueError(f"la carpeta {carpeta!r} no está dentro de ~/{base}")
 except (OSError, KeyError, TypeError, ValueError, yaml.YAMLError) as exc:
-    sys.exit(f"No se pudo leer el modelo elegido: {exc}")
+    sys.exit(f"No se pudo leer el modelo elegido ({sys.argv[1]}): {exc}")
 print(variante)
 print(Path.home() / carpeta)
 PY
-)
-mapfile -t seleccion <<< "$seleccion"
-VARIANTE_ELEGIDA=${seleccion[0]}
-MODELO_ELEGIDO=${seleccion[1]}
-if [[ ${1:-} == elegido ]]; then printf '%s %s\n' "$VARIANTE_ELEGIDA" "$MODELO_ELEGIDO"; exit; fi
+}
+VARIANTE_ELEGIDA=""; MODELO_ELEGIDO=""; ERROR_ELEGIDO=""
+if seleccion=$(leer_elegido "$([[ -f $ELEGIDO ]] && echo "$ELEGIDO" || echo "$FABRICA")" 2>&1); then
+  mapfile -t seleccion <<< "$seleccion"
+  VARIANTE_ELEGIDA=${seleccion[0]}
+  MODELO_ELEGIDO=${seleccion[1]}
+else
+  ERROR_ELEGIDO=$seleccion
+fi
+if [[ ${1:-} == elegido ]]; then
+  [[ -z $ERROR_ELEGIDO ]] || { echo "$ERROR_ELEGIDO" >&2; exit 1; }
+  printf '%s %s\n' "$VARIANTE_ELEGIDA" "$MODELO_ELEGIDO"; exit
+fi
 
 IMAGEN=${STRATA_IMAGEN:-ghcr.io/niko1221/strata@sha256:547f07819a53675a7b04f11a9440ad96d75a3218638a83ca0e508ccb293db7d1}
 # 0.2.23-cuda13, la misma que declara ariz-core en systemd/ariz-strata.service (STRATA_IMAGEN), que es la que manda
 # en el servicio. Otra, para medir o volver atrás (0.2.20: sha256:ca619664…), siempre de Niko1221/Strata por digest.
 [[ $IMAGEN =~ ^ghcr\.io/niko1221/strata@sha256:[0-9a-f]{64}$ ]] || { echo "STRATA_IMAGEN no fijada por digest: $IMAGEN" >&2; exit 2; }
-MODELO=${MODELO_DIR:-$MODELO_ELEGIDO}
+MODELO=${MODELO_DIR:-$MODELO_ELEGIDO}   # una prueba puntual (STRATA_MODEL, MODELO_DIR) no necesita el fichero elegido
 # La cuantización que Strata lee en MODELO (su variable MODEL). Se puede cambiar para probar otra
 # (STRATA_MODEL=IQ3_XXS con su MODELO_DIR) sin tocar el servicio, que sirve siempre la de por defecto.
 # Unos pesos distintos con la misma cuantización (IQ2_XS oficial y abliterated) se piden con un sufijo:
@@ -85,7 +104,10 @@ variante_de_carga() {
   if [[ $VARIANTE == Q2_0 ]]; then PREPARADO=$DATOS_BASE/.preparado; else PREPARADO=$DATOS_BASE/.preparado-$VARIANTE; fi
   PREPARADO_PROPIO=$DATOS/.preparado-$VARIANTE
 }
-variante_de_carga "${STRATA_MODEL:-$VARIANTE_ELEGIDA}"
+if [[ ${1:-} != elegir && ( -z ${STRATA_MODEL:-$VARIANTE_ELEGIDA} || -z $MODELO ) ]]; then
+  echo "${ERROR_ELEGIDO:-Falta el modelo elegido}: sin él hacen falta STRATA_MODEL y MODELO_DIR" >&2; exit 1
+fi
+variante_de_carga "${STRATA_MODEL:-${VARIANTE_ELEGIDA:-Q2_0}}"   # `elegir` fija la suya más abajo
 # Las variables de una prueba puntual mandan sobre elegido.yaml sólo en esta carga, y se dice: puestas en el entorno
 # del gestor de systemd cambiaban el modelo del servicio sin que se viera desde fuera, porque /v1/models da el mismo
 # nombre para todas las variantes (2026-11-23).
@@ -296,15 +318,18 @@ case "${1:-}" in
     [[ $# == 2 && $2 =~ ^[A-Z0-9_]+(\.[a-z0-9-]+)?$ ]] || { echo "uso: $0 elegir <VARIANTE>" >&2; exit 2; }
     FAMILIA=qwen
     variante_de_carga "$2"
-    MODELO=$(dirname -- "$MODELO_ELEGIDO")/$(carpeta_esperada)
+    MODELO=$HOME/$MODELOS_BASE/$(carpeta_esperada)
     modelo_casa
     pesos_presentes
     pack_preparado
     pack=$DATOS/Strata-data/packs/${CUANT,,}
     [[ -s $pack/dense.bin && -s $pack/experts.bin && -s $pack/index.txt ]] || {
       echo "El pack de $VARIANTE está incompleto en $pack" >&2; exit 2; }
+    # Se guarda el vivo anterior, o su ausencia: si el despertar falla, la elección vuelve a como estaba.
+    mkdir -p -- "$(dirname -- "$ELEGIDO")"
+    previo=""; [[ ! -f $ELEGIDO ]] || { previo=$(mktemp "$ELEGIDO.previo.XXXXXX"); cp -p -- "$ELEGIDO" "$previo"; }
     # Una sustitución atómica permite que motor y otros clientes lean cualquiera de las dos selecciones completas.
-    python3 - "$ELEGIDO" "$VARIANTE" "$MODELO" <<'PY'
+    python3 - "$ELEGIDO" "$VARIANTE" "$MODELO" <<'PY' || { [[ -z $previo ]] || rm -f -- "$previo"; exit 1; }
 import os
 from pathlib import Path
 import sys
@@ -321,7 +346,7 @@ with NamedTemporaryFile(mode="w", encoding="utf-8", dir=destino.parent, delete=F
     try:
         yaml.safe_dump({"variante": sys.argv[2], "carpeta": str(carpeta)}, archivo, sort_keys=False)
         archivo.flush()
-        os.fchmod(archivo.fileno(), destino.stat().st_mode & 0o777)
+        os.fchmod(archivo.fileno(), 0o644)
         os.fsync(archivo.fileno())
         os.replace(temporal, destino)
     finally:
@@ -330,9 +355,14 @@ PY
     printf 'Elegido %s %s\n' "$VARIANTE" "$MODELO"
     estado=$(systemctl --user show ariz-strata.service --property=ActiveState --value 2>/dev/null) || estado=desconocido
     case $estado in
-      inactive|failed) bash "$0" despertar ;;
+      inactive|failed)
+        if ! bash "$0" despertar; then
+          if [[ -n $previo ]]; then mv -f -- "$previo" "$ELEGIDO"; else rm -f -- "$ELEGIDO"; fi
+          echo "El despertar con $VARIANTE falló: queda el elegido anterior ($(bash "$0" elegido 2>&1))." >&2; exit 1
+        fi ;;
       *) echo "Servicio activo o estado no disponible ($estado). El elegido se aplicará en la siguiente carga." ;;
-    esac ;;
+    esac
+    [[ -z $previo ]] || rm -f -- "$previo" ;;
 
   borrar)
     parar
