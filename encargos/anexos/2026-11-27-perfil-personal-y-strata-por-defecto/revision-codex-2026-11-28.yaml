@@ -1,0 +1,135 @@
+ficha: encargo:strata/2026-11-27-perfil-personal-y-strata-por-defecto
+commit: 3e970cacdbacf68a70bb637a0f2075dd0211418d
+base: d6143d520a3fa568008e4a59c0548a688550d452
+nucleo: 1d7f75ff1311f28a7b3c48224bc14170e6dbd8ed
+revisor:
+  modelo: gpt-6.2-sol
+  esfuerzo: null
+  sesion: codex-2026-11-28-c7ba1cdf
+empezado: '2026-11-28T09:08:32Z'
+terminado: '2026-11-28T09:13:37+00:00'
+verificacion:
+- comando: python3 -m pytest -q integrations/ariz/test_strata_sh.py
+  codigo: 0
+  salida: 32 passed in 22.69s. Se repitió tras enlazar los contratos locales de Pixel como dependencia de sólo lectura
+    para cubrir la prueba que la primera pasada omitió.
+- comando: bash integrations/ariz/strata.sh elegido
+  codigo: 0
+  salida: Q2_0, carpeta de pesos qwen3.8-flash-next-gsq-rco-q2_0.
+- comando: python3 -B -m pytest -q integrations/ariz/test_hermes_compactacion.py
+  codigo: 0
+  salida: 3 passed in 0.84s. Plugin de la entrega y perfil temporal con resumen simulado.
+- comando: python3 -B -m unittest discover -s "$ARIZ_RAIZ/ariz-core/tests" -p test_hermes.py
+  codigo: 0
+  salida: Ran 29 tests in 21.925s, OK. ResourceWarning por sockets de pruebas ya cerradas.
+veredicto: no pasa
+hallazgos:
+- id: C1
+  severidad: ALTA
+  titulo: Un despertar fallido borra una elección concurrente confirmada
+  donde: integrations/ariz/strata.sh:359
+  evidencia: Una primera elección de IQ3_XXS espera un despertar que falla. Una segunda elección de IQ2_XS devuelve
+    0 y su YAML queda escrito. El rollback de la primera retira el YAML de la segunda y elegido vuelve a Q2_0. La
+    segunda elección ya confirmada se pierde sin aviso a su cliente.
+  comando: |
+    python3 -B - <<'PY'
+    import subprocess
+    import sys
+    import time
+    from pathlib import Path
+
+    sys.path.insert(0, 'integrations/ariz')
+    from test_strata_sh import ModeloElegido
+
+    fixture = ModeloElegido()
+    fixture.setUp()
+    try:
+        fixture.preparar_iq3_xxs()
+        weights = fixture.pesos.with_name('qwen3.8-flash-next-gsq-rco-iq2_xs')
+        weights.mkdir()
+        for name in ('x-00001-of-00002.gguf', 'x-00002-of-00002.gguf'):
+            (weights / name).write_text('peso')
+        (fixture.datos / '.preparado-IQ2_XS').touch()
+        pack = fixture.pack.with_name('iq2_xs')
+        pack.mkdir()
+        for name in ('dense.bin', 'experts.bin', 'index.txt'):
+            (pack / name).write_text('pack')
+        with subprocess.Popen(
+            ['bash', str(fixture.script), 'elegir', 'IQ3_XXS'],
+            env={**fixture.env, 'SYSTEMCTL_ESTADO': 'inactive', 'STRATA_PUERTO': '1', 'STRATA_CARGA_S': '4'},
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        ) as first:
+            deadline = time.monotonic() + 3
+            while not fixture.elegido.is_file() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert 'IQ3_XXS' in fixture.elegido.read_text()
+            second = fixture.ejecutar('elegir', 'IQ2_XS')
+            assert second.returncode == 0 and 'IQ2_XS' in fixture.elegido.read_text()
+            print('Segunda elección aceptada y persistida: IQ2_XS, código', second.returncode)
+            first.communicate(timeout=8)
+            assert first.returncode == 1
+            final = fixture.ejecutar('elegido').stdout.split()[0]
+            print('Tras fallar la primera elección: código', first.returncode, 'elegido final', final)
+            assert final == 'Q2_0'
+    finally:
+        fixture.doCleanups()
+    PY
+  reproducido: true
+  criterio: 1
+  criterio_detalle: Validar, guardar y aplicar la variante solicitada, también cuando el servicio está ocupado.
+- id: C2
+  severidad: ALTA
+  titulo: Strata aplica 32,768 como valor por defecto y acepta un máximo superior
+  donde: integrations/ariz/strata.sh:239
+  evidencia: El lanzador escribe defaults.max_tokens. En el servidor del árbol entregado con motor simulado y contexto
+    262,144, una petición sin máximo devuelve HTTP 200 con 32,768 de presupuesto y otra con max_tokens=40000 devuelve
+    HTTP 200 con 40,000 de presupuesto. La ruta OpenAI deja que el cliente sustituya el tope de salida declarado.
+  comando: |
+    PYTHONPATH=terminal python3 -B - <<'PY'
+    import json, urllib.request
+    from pathlib import Path
+    from serve.server import ByteTokenizer, Service, serve
+    from serve.frontend import ChatTemplate
+    from serve.test_server import RecordingEngine
+
+    tok = ByteTokenizer()
+    engine = RecordingEngine(tok, '</think>\n\nrespuesta sintética', max_context=262144)
+    svc = Service(engine, tok, ChatTemplate(Path('terminal/serve/chat_template.jinja')))
+    svc.set_shared({'max_tokens': 32768})
+    httpd = serve(svc, port=0)
+    try:
+        url = f'http://127.0.0.1:{httpd.server_address[1]}/v1/chat/completions'
+        for budget, expected in (({}, 32768), ({'max_tokens': 40000}, 40000)):
+            payload = {'model': svc.model, 'messages': [{'role': 'user', 'content': 'prueba'}], **budget}
+            request = urllib.request.Request(url, data=json.dumps(payload).encode(), headers={'Content-Type': 'application/json'})
+            with urllib.request.urlopen(request, timeout=5) as response:
+                print('HTTP', response.status, 'máximo recibido por el motor', engine.last_max_new)
+                assert response.status == 200 and engine.last_max_new == expected
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+    PY
+  reproducido: true
+  criterio: 2
+  criterio_detalle: Carga de Strata con contexto de 262,144 y máximo de salida de 32,768, según Objetivo y Alcance.
+revision_anterior:
+  fichero: revision-claude-2026-11-28.yaml
+  guardia_local: Corregida en 271ba7dd, ancestro del núcleo entregado. Pasó el caso de prueba de la guarda y la
+    lectura local del perfil instalado.
+  compactacion: Pasó la regresión con relación de conteo real/estimado 1.10 en el perfil temporal.
+  variante_en_cifras: Pasó la prueba de admisión de variantes para el lector Hermes.
+  seleccion: Pasaron el rollback con un solo cliente, la validación de carpeta, las variables puntuales y el estado
+    fuera del repositorio. C1 cubre el caso de dos clientes.
+  docstring: El recorte sigue en el commit del núcleo consignado en esta ficha y la entrega asigna su restauración
+    a otra ficha.
+perfil_instalado: Lectura sin cambios y comprobaciones booleanas. Copia previa con modo 0600. Aprobaciones, memoria,
+  curador y skills coinciden con DEFAULT_CONFIG del checkout instalado. Perfil con proveedor Strata, 19 bloques
+  auxiliares y delegación explícitos a Strata, sin reserva declarada. Contexto 262,144, umbral 229,376, objetivo
+  65,536 y providers.strata.extra_body.max_tokens 32,768.
+sin_medir:
+- Servicio real, imagen desplegada, confirmación de n_ctx y aceptación del ID genérico en ese servicio. La revisión
+  se hizo sin despertar Strata.
+- Disparo y presupuesto total en una conversación real. Se probó el umbral y la compactación sintética en un perfil
+  temporal.
+- Esfuerzo del revisor, ausente del registro de sesión.
+pixel: []
