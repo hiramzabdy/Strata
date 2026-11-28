@@ -1,7 +1,7 @@
 ---
 id: encargo:strata/2026-11-27-perfil-personal-y-strata-por-defecto
 titulo: Hermes personal de fábrica y Strata con un modelo elegido cambiable
-estado: en-curso
+estado: entregado
 creado: 2026-11-27
 repositorio: celulas/strata
 abre: false
@@ -74,7 +74,7 @@ evidencia_verificacion:
 - comando: python3 -B -m unittest discover -s "$ARIZ_RAIZ/ariz-core/tests" -p test_hermes.py
   codigo: 0
 entrega:
-  en: '2026-11-28T08:45:23+00:00'
+  en: '2026-11-28T09:37:39+00:00'
   por: claude
   sesion: claude-2026-11-27-d4a6f46a
   sesion_harness: local_2c8ef387-caba-4d24-b411-6b54d4a6f46a
@@ -84,10 +84,10 @@ entrega:
       modificado: false
       declarado: true
     ariz-intelligence:
-      head: 400f297ccfee94b2aa1466e62652035e8a687ab5
+      head: ad109fe2aa9054c19e98f825a26a6aa729240ac9
       modificado: true
     celulas/strata:
-      head: 3e970cacdbacf68a70bb637a0f2075dd0211418d
+      head: 2eea1de094bce40856562908e43b89a8899022c2
       modificado: true
       declarado: true
 tokens_reales:
@@ -231,3 +231,10 @@ El perfil por defecto carga `ariz-compactacion` con disparo a 229,376 y objetivo
 
 Sin tocar: el docstring de `hermes.py` (lo restaura `claude/catalogo-correcciones`) y el tope de memoria 46g/52g de `strata.sh`. Quedan sin comprobar con el servicio real lo que ya estaba: `n_ctx`, el id genérico y el disparo con un agente real.
 
+
+**Correcciones de la segunda revisión (2026-11-28).** Claude corrigió los dos hallazgos de `anexos/2026-11-27-perfil-personal-y-strata-por-defecto/revision-codex-2026-11-28.yaml` en `claude/perfil-correcciones`, tras traer `ariz` (`687a0dc21`) con un merge (`a901a4f8d`). Nada integrado ni empujado; el núcleo no se tocó.
+
+| Commit | Hallazgo | Qué cambia |
+| --- | --- | --- |
+| `feeddac7f` | C1, ALTA | `strata.sh elegir` toma un `flock` sobre `elegido.yaml.lock` que cubre escribir, despertar y deshacer; el despertar hijo no hereda el descriptor. Dos `elegir` cruzados ya no se pisan: el segundo espera y la elección confirmada sobrevive. Prueba nueva con la orden de Codex; falla con el código anterior. |
+| `2eea1de09` | C2, ALTA | **Queda como límite, no corregido.** Strata no tiene ajuste de tope de salida por petición: `defaults.max_tokens` sólo rellena lo que el cliente omite (`with_shared`, `terminal/serve/server.py`), y `clean_shared_defaults` no admite otro tope; además `max_tokens` 0 o -1 pide el resto del contexto. Hacer cumplir 32,768 pide cambiar el servidor de Strata o un proxy delante, y el servicio corre una imagen por digest. Hoy el tope lo mantiene el cliente (Hermes, `providers.strata.extra_body.max_tokens`). El README de `integrations/ariz` lo dice con la evidencia de Codex (40,000 llegó al motor) y una prueba lo fija. «El tope de salida es 32,768 en Hermes y Strata», más arriba, debe leerse como valor por defecto en Strata. |
