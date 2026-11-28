@@ -92,3 +92,26 @@ def test_entrada_activa_indivisible_se_conserva_y_se_informa_exceso(hermes, capl
         resultado = motor.compress(mensajes, current_tokens=estimate_messages_tokens_rough(mensajes), force=True)
     assert any(grande in m["content"] for m in resultado)
     assert "por encima del objetivo de 65536" in caplog.text
+
+
+def test_un_tokenizador_mas_denso_no_se_carga_como_contexto_fijo(hermes, caplog):
+    """Con razón real/estimado de 1.10 y sin contexto fijo, la resta ingenua leía 23k de «externos» y recortaba la cola
+    (en un diálogo de mensajes más pequeños, hasta el mínimo de 10 con un aviso falso de 85,021) cuando lo retenido
+    real quedaba muy por debajo del objetivo; aquí 45,6k de 65,5k. Sin separar fijo de error, se reparte a medias."""
+    import logging
+    from agent.context_compressor import SUMMARY_PREFIX
+    from agent.model_metadata import estimate_messages_tokens_rough as estimar
+    from plugins.context_engine import load_context_engine
+
+    razon = 1.10
+    motor = load_context_engine(hermes["context"]["engine"])
+    mensajes = dialogo(estimar)
+    total = round(razon * estimar(mensajes))
+    assert 225000 * razon <= total <= 260000      # un diálogo de unos 230k tokens estimados, 250k reales
+    resumen = SUMMARY_PREFIX + "\n" + ("Resumen de prueba con detalles previos. " * 1150)
+    with caplog.at_level(logging.INFO), patch.object(motor, "_generate_summary", return_value=resumen):
+        resultado = motor.compress(mensajes, current_tokens=total, force=True)
+    retenidos = razon * estimar(resultado)
+    assert 50000 <= retenidos <= 65536
+    assert "por encima del objetivo" not in caplog.text
+    assert "retenidos estimados, objetivo 65536" in caplog.text
