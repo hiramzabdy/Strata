@@ -1,7 +1,7 @@
 ---
 id: encargo:strata/2026-11-27-perfil-personal-y-strata-por-defecto
 titulo: Hermes personal de fábrica y Strata con un modelo elegido cambiable
-estado: entregado
+estado: en-curso
 creado: 2026-11-27
 repositorio: celulas/strata
 abre: false
