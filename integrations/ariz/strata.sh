@@ -23,8 +23,9 @@
 #     ariz-core la declara también con STRATA_IMAGEN, que manda);
 #   - el modelo elegido (elegido.yaml; hoy Q2_0), montado en SÓLO LECTURA; la carpeta personal no se monta; sólo se escribe en
 #     $HOME/.local/share/ariz/strata-datos (el «pack» que prepara Strata, unos 38 GB, y su capa MTP);
-#   - sin capacidades de Linux, sin escalar privilegios, con tope de procesos y de memoria (46 GB sin swap: deja
-#     siempre 16 GB al sistema) y 768 MiB de gráfica libres de verdad, como recomienda Strata (aviso #2065):
+#   - sin capacidades de Linux, sin escalar privilegios, con tope de procesos y de memoria (55 GiB sin swap, dentro
+#     de ariz-inferencia.slice, la caja de ariz-core que suma a todos los motores bajo el mismo techo) y 768 MiB de
+#     gráfica libres de verdad, como recomienda Strata (aviso #2065):
 #     Strata aplica su reserva al planear la caché de expertos y lo que asigna después se come parte, así que
 #     RESERVA_MIB va por encima de 768 lo justo para que nvidia-smi marque 768 libres (integrations/ariz/README.md);
 #   - «preparar»: con red, porque Strata baja de huggingface.co lo que le falte para el pack; ningún puerto se
@@ -98,9 +99,12 @@ fi
 # root no tiene CAP_DAC_OVERRIDE y no leería un fichero ajeno con 600.
 LLAVE_CLIENTE=$HOME/.config/ariz/llaves/strata.key
 RED=strata-sin-red
-MEMORIA=${STRATA_MEMORIA:-46g}
-# 52g sólo lo pide el brazo IQ3_S residente de las eliminatorias, con la máquina descargada.
-[[ $MEMORIA == 46g || $MEMORIA == 52g ]] || { echo "STRATA_MEMORIA sólo 46g o 52g: $MEMORIA" >&2; exit 2; }
+# 55g, el techo de la caja ariz-inferencia.slice (runtime.yaml de ariz-core, topes_de_memoria.caja_de_inferencia):
+# el contenedor entra en ella con --cgroup-parent, así que nunca pasa de lo que la caja deja a todos los motores.
+# Menos, para medir; más, nunca.
+MEMORIA=${STRATA_MEMORIA:-55g}
+[[ $MEMORIA =~ ^[0-9]+g$ ]] && (( ${MEMORIA%g} >= 8 && ${MEMORIA%g} <= 55 )) ||
+  { echo "STRATA_MEMORIA de 8g a 55g: $MEMORIA" >&2; exit 2; }
 # La familia que Strata lee (FAMILY): qwen; coder para Flash Next Coder.
 FAMILIA=${STRATA_FAMILIA:-qwen}
 [[ $FAMILIA =~ ^[a-z0-9_-]+$ ]] || { echo "STRATA_FAMILIA no válida: $FAMILIA" >&2; exit 2; }
@@ -130,7 +134,7 @@ SET="${_resto[*]}"; [[ -n $SET ]] || SET=vram-reserve-mib=$RESERVA_MIB
 
 comun=(--gpus all --ulimit memlock=-1:-1 --shm-size 2g --stop-timeout 120
        --cap-drop ALL --security-opt no-new-privileges --pids-limit 4096
-       --memory "$MEMORIA" --memory-swap "$MEMORIA"
+       --memory "$MEMORIA" --memory-swap "$MEMORIA" --cgroup-parent ariz-inferencia.slice
        -v "$MODELO":/models:ro -v "$DATOS":/data
        -e MODEL_PATH=/models -e FAMILY="$FAMILIA" -e MODEL="$CUANT" -e CONTEXT="$CONTEXTO" -e PARALLEL=1
        -e API_KEY_FILE=/data/api_key -e TUNE=skip

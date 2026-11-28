@@ -72,13 +72,13 @@ class ElEncierroSeConserva(unittest.TestCase):
         self.assertEqual(variable("IMAGEN"), DIGEST)
         comun = opciones_comunes()
         for opcion in ('--cap-drop ALL', '--security-opt no-new-privileges', '--pids-limit 4096',
-                       '--memory "$MEMORIA" --memory-swap "$MEMORIA"', '-v "$MODELO":/models:ro',
+                       '--memory "$MEMORIA" --memory-swap "$MEMORIA" --cgroup-parent ariz-inferencia.slice', '-v "$MODELO":/models:ro',
                        '-v "$DATOS":/data', '-e STRATA_SET="$SET"'):
             self.assertIn(opcion, comun)
         self.assertIn("SET=${STRATA_SET:-vram-reserve-mib=$RESERVA_MIB}", SCRIPT.read_text())
         self.assertNotIn("-p ", comun)       # ningún puerto del contenedor se publica
         self.assertNotIn("$HOME:", comun)       # la carpeta personal no se monta
-        self.assertEqual(variable("MEMORIA"), "46g")   # 62 GB de la PC menos los 16 del sistema
+        self.assertEqual(variable("MEMORIA"), "55g")   # el techo de la caja de inferencia de ariz-core
         # Para que queden 768 MiB de gráfica libres de verdad hay que pedir más (medido el 2026-11-14).
         self.assertGreater(int(variable("RESERVA_MIB")), 768)
 
@@ -108,18 +108,19 @@ class ElEncierroSeConserva(unittest.TestCase):
         self.assertNotIn("MODEL=Q2_0", opciones_comunes())
 
     def test_tope_imagen_y_familia_solo_los_permitidos(self):
-        """Para medir: 52g sólo como excepción, otra imagen sólo de Niko1221/Strata por digest, y la familia; sin
+        """Para medir: menos memoria, nunca más de los 55g de la caja, otra imagen sólo de Niko1221/Strata por digest, y la familia; sin
         variables, lo de siempre."""
         t = SCRIPT.read_text()
         cabeza = t[:t.index("comun=(")] + 'echo "$MEMORIA $IMAGEN $FAMILIA"\n'
         limpio = {k: v for k, v in os.environ.items() if not k.startswith("STRATA_")}
         p = subprocess.run(["bash", "-c", cabeza, str(SCRIPT)], capture_output=True, text=True, env=limpio, check=True)
-        self.assertEqual(p.stdout.split(), ["46g", DIGEST, "qwen"])
+        self.assertEqual(p.stdout.split(), ["55g", DIGEST, "qwen"])
         otra = "ghcr.io/niko1221/strata@sha256:" + "a" * 64
         p = subprocess.run(["bash", "-c", cabeza, str(SCRIPT)], capture_output=True, text=True, check=True,
                            env={**limpio, "STRATA_MEMORIA": "52g", "STRATA_IMAGEN": otra, "STRATA_FAMILIA": "coder"})
         self.assertEqual(p.stdout.split(), ["52g", otra, "coder"])
-        for var, valor in (("STRATA_MEMORIA", "60g"), ("STRATA_IMAGEN", "ghcr.io/otro/strata:latest"),
+        for var, valor in (("STRATA_MEMORIA", "60g"), ("STRATA_MEMORIA", "56g"), ("STRATA_MEMORIA", "4g"),
+                           ("STRATA_MEMORIA", "55G"), ("STRATA_MEMORIA", "55g; rm"), ("STRATA_IMAGEN", "ghcr.io/otro/strata:latest"),
                            ("STRATA_FAMILIA", "x; rm")):
             p = subprocess.run(["bash", "-c", cabeza, str(SCRIPT)], capture_output=True, text=True, env={**limpio, var: valor})
             self.assertEqual(p.returncode, 2, var)
@@ -177,7 +178,7 @@ class ElEncierroSeConserva(unittest.TestCase):
         t = SCRIPT.read_text()
         cabeza = t[:t.index("comun=(")] + 'echo "$MODELO|$DATOS|$PREPARADO|$MEMORIA|$IMAGEN"\n'
         limpio = {k: v for k, v in os.environ.items() if not k.startswith("STRATA_") and k != "MODELO_DIR"}
-        esperado = [MODELO, DATOS_BASE, DATOS_BASE + "/.preparado", "46g", DIGEST]
+        esperado = [MODELO, DATOS_BASE, DATOS_BASE + "/.preparado", "55g", DIGEST]
         p = subprocess.run(["bash", "-c", cabeza, str(SCRIPT)], capture_output=True, text=True, env=limpio, check=True)
         self.assertEqual(p.stdout.strip().split("|"), esperado)
         self.assertEqual(p.stderr, "")

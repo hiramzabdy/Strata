@@ -22,7 +22,8 @@ Lo fija `test_strata_sh.py` (`python3 -m unittest integrations/ariz/test_strata_
 
 - la imagen va por digest y el modelo, en sólo lectura; la carpeta personal no se monta;
 - sin capacidades, sin escalar privilegios y con tope de procesos;
-- 46 GB de memoria sin swap (deja 16 GB al sistema) y al menos 768 MiB de gráfica libres, que exigen pedir 1,152
+- 55 GiB de memoria sin swap, dentro de la caja `ariz-inferencia.slice` de ariz-core (el techo común de todos los
+  motores, caché de disco incluida), y al menos 768 MiB de gráfica libres, que exigen pedir 1,152
   (`vram-reserve-mib`);
 - sirve en una red `--internal`, y `motor` se niega si la red tiene salida;
 - el contexto es 262,144, el peldaño `nativo-262k` de Pixel. La salida por defecto es de 32,768 tokens.
@@ -42,8 +43,8 @@ el 2026-11-23, y `elegir` sólo acepta una cuya carpeta esté entera. Las de Q2_
 sus partes: una carpeta de Q2_0 con otros pesos no carga.
 
 Para medir otra configuración sin tocar el servicio, el script lee del entorno `STRATA_MODEL`, `MODELO_DIR`,
-`STRATA_SET`, `STRATA_CONTEXTO`, `STRATA_MEMORIA` (46g o 52g), `STRATA_IMAGEN` (sólo `ghcr.io/niko1221/strata`
-por digest), `STRATA_FAMILIA` (`qwen` o `coder`) y `STRATA_BORRADOR`. Esas variables se aplican a
+`STRATA_SET`, `STRATA_CONTEXTO`, `STRATA_MEMORIA` (de 8g a 55g; 55g por defecto, el techo de la caja
+`ariz-inferencia.slice`), `STRATA_IMAGEN` (sólo `ghcr.io/niko1221/strata` por digest), `STRATA_FAMILIA` (`qwen` o `coder`) y `STRATA_BORRADOR`. Esas variables se aplican a
 la ejecución puntual. `elegir` usa la familia Qwen y la carpeta de la configuración declarada.
 Strata guarda el pack por cuantización, así que `STRATA_MODEL` admite un sufijo (`IQ2_XS.abliterated-sc117`) que da
 otro volumen de datos y otra marca; `MODELO_DIR` tiene que ser, por su destino real, la carpeta de esa variante.
