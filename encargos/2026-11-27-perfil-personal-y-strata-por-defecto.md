@@ -18,7 +18,7 @@ estimacion_tokens:
     operador: codex
     modelo: gpt-6.2-sol
     esfuerzo: alto
-    lineas: null
+    lineas: 200
     plan: plus
   n: 0
   estado: sin-base-suficiente
@@ -33,9 +33,28 @@ estimacion_tokens:
   casos: []
   excluidos: 0
   criterio: mismo operador/modelo/esfuerzo/plan; líneas entre 0.5 y 2 veces el pronóstico; p90 rango más próximo
-  limitacion: faltan esfuerzo o líneas pronosticadas
+  limitacion: menos de cinco casos similares
 aprobacion:
   por: hiram
+  via: sesion
+  en: '2026-11-28T00:52:07+00:00'
+  escalon: 2
+  techo_usd: 0.0
+  caduca_en: '2026-12-05T00:52:07+00:00'
+  huella: sha256:2857e12b45a4c4339c300d94df73701d6e572a86da6ea77844bde2d0b6b1ee9b
+  ordenes: 46646f347b5a ba92c9210dfb c95cdb2629e5 f737e7b6b847
+  sesion: codex-2026-11-27-fbfefa93
+  head: b2ec64956fdca9f7968363e2dbd2ecbd132ec17e
+  conserva_base:
+    razon: Hiram eligió ampliar la ficha para ajustar el compresor total del perfil personal en el prompt nativo de la sesión
+    head: b2ec64956fdca9f7968363e2dbd2ecbd132ec17e
+    de_sello: '2026-11-27T22:40:05+00:00'
+    sustituye: '2026-11-27T22:40:05+00:00'
+    head_actual: f2a457c57bebdc269889d43e2895a1f596c420ca
+  huella_recibo: sha256:43f8a12d5aebe717948cb2bf25d78343c31da4e8c676ff62f2150365b3b52464
+lineas_estimadas: 200
+aprobaciones_anteriores:
+- por: hiram
   via: sesion
   en: '2026-11-27T22:40:05+00:00'
   escalon: 2
@@ -83,6 +102,13 @@ Next Q2_0.
   - nada de esto toca el perfil `ariz`, que regenera la puerta en cada corrida.
 - Docs de la célula (`docs/` y `integrations/ariz/README.md`): el elegido, cómo se cambia y la configuración de carga.
 
+- **Compactación total** (ampliación aprobada en sesión): un motor de contexto del perfil personal, declarado en
+  `integrations/ariz/hermes-compactacion/__init__.py` y comprobado en `integrations/ariz/test_hermes_compactacion.py`.
+  Se instala en `/home/hiram/.hermes/plugins/ariz-compactacion` y se activa sólo en el perfil por defecto. Reutiliza
+  la compactación de Hermes y calcula el presupuesto de la cola descontando el contexto fijo, el encabezado y el
+  resumen. El objetivo es 65,536 tokens retenidos estimados. Una entrada protegida indivisible puede rebasarlo.
+  La PC conserva el código instalado de Hermes y el perfil `ariz` usa el motor que traía.
+
 ## Exclusiones
 
 - No se descarga ni se borra ningún modelo; `elegir` sólo acepta una variante cuya carpeta ya existe entera.
@@ -113,12 +139,16 @@ Next Q2_0.
   de pago y sus aprobaciones, memoria, curador y skills coinciden con los de fábrica (el resumen dice de dónde se
   leyeron).
 - Las pruebas de `strata.sh` y `tests.test_hermes` del núcleo pasan.
+- Con un diálogo sintético largo, el motor personal conserva el resumen, el encabezado y las peticiones recientes
+  dentro del objetivo estimado de 65,536 tokens. Una petición indivisible se conserva y el motor informa el exceso.
+  La carga del plugin y el disparo a 229,376 se prueban con un perfil temporal.
 
 ## Verificación
 
 ```bash
 python3 -m pytest -q integrations/ariz/test_strata_sh.py
 bash integrations/ariz/strata.sh elegido
+python3 -B -m pytest -q integrations/ariz/test_hermes_compactacion.py
 python3 -B -m unittest discover -s "$ARIZ_RAIZ/ariz-core/tests" -p test_hermes.py
 ```
 
