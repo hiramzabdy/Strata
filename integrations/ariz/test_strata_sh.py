@@ -11,16 +11,22 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
 SCRIPT = AQUI / "strata.sh"
 PIXEL = AQUI.parents[2] / "pixel-agent/contratos"
-DIGEST = "ghcr.io/niko1221/strata@sha256:b6e1876515d5663047a7cd8dfee5223c8b2d117710eb2a9c285a433fb6e4a703"
+# 0.2.23-cuda13, la que declara ariz-core en systemd/ariz-strata.service (2ea7d5f7). La 0.2.20 (motor 0.1.66) era
+# sha256:ca61966471c97478f02a519386bdae1636c853705baffc413a6a4d92f82718d7.
+DIGEST = "ghcr.io/niko1221/strata@sha256:547f07819a53675a7b04f11a9440ad96d75a3218638a83ca0e508ccb293db7d1"
+NUCLEO_UNIDAD = Path.home() / "Ariz/ariz-core/systemd/ariz-strata.service"
 DATOS_BASE = str(Path.home() / ".local/share/ariz/strata-datos")
+MODELO = str(Path.home() / ".local/share/ariz/modelos/qwen3.8-flash-next-gsq-rco-q2_0")
 
 
 def variable(nombre: str) -> str:
@@ -54,6 +60,14 @@ class ElContextoEsElNativo(unittest.TestCase):
 
 
 class ElEncierroSeConserva(unittest.TestCase):
+    @unittest.skipUnless(NUCLEO_UNIDAD.is_file(), "ariz-core no está en esta máquina")
+    def test_la_imagen_por_defecto_es_la_que_declara_el_nucleo(self):
+        """La unidad de ariz-core fija STRATA_IMAGEN, que manda; el valor por defecto del lanzador es el mismo, para que
+        humo.sh y bateria_terminal.sh, que corren fuera de systemd, midan la imagen que sirve (2026-11-28)."""
+        m = re.search(r"^Environment=STRATA_IMAGEN=(\S+)$", NUCLEO_UNIDAD.read_text(), re.M)
+        self.assertIsNotNone(m)
+        self.assertEqual(m.group(1), variable("IMAGEN"))
+
     def test_imagen_por_digest_modelo_en_solo_lectura_y_sin_privilegios(self):
         self.assertEqual(variable("IMAGEN"), DIGEST)
         comun = opciones_comunes()
@@ -73,6 +87,8 @@ class ElEncierroSeConserva(unittest.TestCase):
         motor = t[t.index("  motor)"):t.index(";;", t.index("  motor)"))]
         self.assertIn('--network "$RED"', motor)
         self.assertIn("pack_preparado", motor)
+        self.assertIn("-f $PREPARADO ]] || {", t[t.index("pack_preparado() {"):t.index("comprobar() {")])
+        self.assertIn("--memory-swap", opciones_comunes())
         self.assertIn("--internal", t)
         self.assertIn("tiene salida a internet", t)
         self.assertIn("install -m 600", motor)   # la copia de la llave para Pixel
@@ -153,6 +169,45 @@ class ElEncierroSeConserva(unittest.TestCase):
         motor = t[t.index("  motor)"):t.index(";;", t.index("  motor)"))]
         self.assertIn("-f $PREPARADO_PROPIO ]]", t[t.index("pack_preparado() {"):t.index("comprobar() {")])
         self.assertIn("modelo_casa", t[t.index("comprobar() {"):t.index("}", t.index("comprobar() {"))])
+
+    def test_sin_variables_el_elegido_y_las_de_una_prueba_se_avisan(self):
+        """Sólo queda Q2_0 en disco (2026-11-23): las variantes se elegían con variables del gestor de systemd que nadie
+        veía desde fuera (/v1/models daba el mismo nombre). Sin variables, el elegido y sin avisos; con las de una
+        prueba puntual, mandan en esa carga (elegido.yaml, 2026-11-27) y se avisa de cada una."""
+        t = SCRIPT.read_text()
+        cabeza = t[:t.index("comun=(")] + 'echo "$MODELO|$DATOS|$PREPARADO|$MEMORIA|$IMAGEN"\n'
+        limpio = {k: v for k, v in os.environ.items() if not k.startswith("STRATA_") and k != "MODELO_DIR"}
+        esperado = [MODELO, DATOS_BASE, DATOS_BASE + "/.preparado", "46g", DIGEST]
+        p = subprocess.run(["bash", "-c", cabeza, str(SCRIPT)], capture_output=True, text=True, env=limpio, check=True)
+        self.assertEqual(p.stdout.strip().split("|"), esperado)
+        self.assertEqual(p.stderr, "")
+        viejas = {"STRATA_MODEL": "Q2_0.abliterated-sc117", "MODELO_DIR": "/x/sc117", "STRATA_FAMILIA": "coder",
+                  "STRATA_MEMORIA": "52g"}
+        p = subprocess.run(["bash", "-c", cabeza, str(SCRIPT)], capture_output=True, text=True,
+                           env={**limpio, **viejas}, check=True)
+        self.assertEqual(p.stdout.strip().split("|"),
+                         ["/x/sc117", DATOS_BASE + "-abliterated-sc117", DATOS_BASE + "/.preparado-Q2_0.abliterated-sc117",
+                          "52g", DIGEST])
+        for v in viejas:
+            self.assertIn(f"aviso: {v}=", p.stderr)
+        self.assertEqual(p.stderr.count("manda sobre elegido.yaml"), len(viejas))
+        comun = opciones_comunes()
+        for opcion in ('-e FAMILY="$FAMILIA"', '-e MODEL="$CUANT"', '-v "$MODELO":/models:ro'):
+            self.assertIn(opcion, comun)
+
+    def test_otra_imagen_solo_de_niko1221_por_digest_y_contexto_numerico(self):
+        t = SCRIPT.read_text()
+        cabeza = t[:t.index("comun=(")] + 'echo "$IMAGEN $CONTEXTO"\n'
+        limpio = {k: v for k, v in os.environ.items() if not k.startswith("STRATA_")}
+        otra = "ghcr.io/niko1221/strata@sha256:" + "a" * 64
+        p = subprocess.run(["bash", "-c", cabeza, str(SCRIPT)], capture_output=True, text=True, check=True,
+                           env={**limpio, "STRATA_IMAGEN": otra, "STRATA_CONTEXTO": "131072"})
+        self.assertEqual(p.stdout.split(), [otra, "131072"])
+        for var, valor in (("STRATA_IMAGEN", "ghcr.io/otro/strata:latest"),
+                           ("STRATA_IMAGEN", "ghcr.io/niko1221/strata:0.2.20-cuda13"),
+                           ("STRATA_CONTEXTO", "262144; rm")):
+            p = subprocess.run(["bash", "-c", cabeza, str(SCRIPT)], capture_output=True, text=True, env={**limpio, var: valor})
+            self.assertEqual(p.returncode, 2, (var, valor))
 
     def test_el_lanzador_es_bash_valido_y_pide_orden(self):
         subprocess.run(["bash", "-n", str(SCRIPT)], check=True)
@@ -300,6 +355,126 @@ class ElBorrador(unittest.TestCase):
             self.assertIn(opcion, importar)
         self.assertNotIn("--cap-add", importar)
 
+class DespertarRelee(unittest.TestCase):
+    """El despertar leía la llave una vez y se tragaba el 401 hasta vencer el plazo: en el banco del 2026-11-17 la
+    variante con otro volumen pasó 1,200 s en 401 y la cola lo contó como «no cabe» (arreglo a4cc997d de ariz-core,
+    traído aquí). Contra un servidor local, sin Docker."""
+
+    def esperar(self, respuestas, llave: Path, plazo: int = 20, cambiar=None):
+        """`respuestas(llave_recibida, n)` da el código de la petición n; 200 sirve un modelo cargado."""
+        import http.server
+        import threading
+
+        cuenta = [0]
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path == "/settings":   # la salida por defecto que comprueba el despertar (2026-11-27)
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b'{"defaults":{"max_tokens":32768}}')
+                    return
+                cuenta[0] += 1
+                codigo = respuestas(self.headers.get("Authorization", "")[len("Bearer "):], cuenta[0])
+                self.send_response(codigo)
+                self.end_headers()
+                if codigo == 200:
+                    self.wfile.write(b'{"data":[{"id":"q","meta":{"n_ctx":262144}}]}')
+
+            def log_message(self, *a):
+                pass
+
+        srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        t = SCRIPT.read_text()
+        codigo = t[t.index("esperar_modelos() {"):].split("<<'PY'\n")[1].split("\nPY\n")[0]
+        if cambiar:
+            threading.Timer(1.5, lambda: llave.write_text(cambiar)).start()
+        try:
+            return subprocess.run([sys.executable, "-", f"http://127.0.0.1:{srv.server_port}/v1", str(llave), str(plazo),
+                                   "262144", "32768", ""],
+                                  input=codigo, capture_output=True, text=True, timeout=60)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_relee_la_llave_si_el_motor_la_cambia(self):
+        with tempfile.TemporaryDirectory() as t:
+            llave = Path(t) / "llave"
+            llave.write_text("vieja")
+            r = self.esperar(lambda k, n: 200 if k == "nueva" else 401, llave, cambiar="nueva\n")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("n_ctx 262144; salida por defecto 32768", r.stdout)
+
+    def test_un_401_que_persiste_falla_claro_y_pronto(self):
+        with tempfile.TemporaryDirectory() as t:
+            llave = Path(t) / "llave"
+            llave.write_text("mala")
+            inicio = time.monotonic()
+            r = self.esperar(lambda k, n: 401, llave, plazo=30)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("(401)", r.stderr)
+            self.assertNotIn("no respondió", r.stderr)
+            self.assertLess(time.monotonic() - inicio, 15)
+
+    def test_sin_la_copia_de_la_llave_llama_igual_para_levantar_el_servicio(self):
+        """La copia del cliente la escribe `motor`, y `motor` sólo corre cuando llega una conexión al socket: sin la
+        copia, el despertar no llamaba nunca y esperaba los 1,200 s (prueba de la 0.2.20, 2026-11-23)."""
+        with tempfile.TemporaryDirectory() as t:
+            llave = Path(t) / "llave"
+            vistas = []
+
+            def responder(k, n):
+                vistas.append(k)
+                if n == 1:
+                    llave.write_text("nueva\n")   # lo que hace `motor` al levantarse
+                return 200 if k == "nueva" else 401
+
+            r = self.esperar(responder, llave)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(vistas[0], "")
+
+    def test_sin_copia_y_con_el_servicio_despierto_falla_pronto(self):
+        """C1 de la revisión de Codex (2026-11-24): sin la copia y con el servicio ya despierto, `motor` no vuelve a
+        correr y nadie la repone; antes se hacían 1,200 peticiones sin llave hasta vencer el plazo."""
+        with tempfile.TemporaryDirectory() as t:
+            inicio = time.monotonic()
+            r = self.esperar(lambda k, n: 401, Path(t) / "no-esta", plazo=30)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("no hay copia", r.stderr)
+            self.assertNotIn("no respondió", r.stderr)
+            self.assertLess(time.monotonic() - inicio, 15)
+
+    def test_despertar_repone_la_copia_desde_el_volumen(self):
+        t = SCRIPT.read_text()
+        despertar = t[t.index("  despertar)"):t.index(";;", t.index("  despertar)"))]
+        i = despertar.index('install -m 600 "$DATOS/api_key" "$LLAVE_CLIENTE"')
+        self.assertLess(i, despertar.index("esperar_modelos"))
+
+    def test_un_error_pasajero_del_servidor_no_corta_la_espera(self):
+        """Mientras carga, el motor puede dar 503 o cortar: se sigue esperando; un 401 suelto no suma tres."""
+        with tempfile.TemporaryDirectory() as t:
+            llave = Path(t) / "llave"
+            llave.write_text("buena")
+            secuencia = {1: 503, 2: 401, 3: 500, 4: 401}
+            r = self.esperar(lambda k, n: secuencia.get(n, 200), llave)
+            self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_sin_modelo_cargado_vence_el_plazo(self):
+        with tempfile.TemporaryDirectory() as t:
+            llave = Path(t) / "llave"
+            llave.write_text("buena")
+            r = self.esperar(lambda k, n: 503, llave, plazo=3)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("no respondió en 3 s", r.stderr)
+
+    def test_despertar_dice_que_imagen_y_que_pesos_sirve(self):
+        t = SCRIPT.read_text()
+        despertar = t[t.index("  despertar)"):t.index(";;", t.index("  despertar)"))]
+        self.assertIn('"$LLAVE_CLIENTE"', despertar)
+        self.assertIn("imagen=$i /models=$m", despertar)
+
+
 class EnReposo(unittest.TestCase):
     def test_el_puente_sale_en_reposo(self):
         self.assertIn("--exit-idle-time=", SCRIPT.read_text())
@@ -307,3 +482,43 @@ class EnReposo(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LaRutaFijaEsDeQ2_0(unittest.TestCase):
+    """C2 de la revisión de Codex (2026-11-24): la ruta fija aceptaba un enlace a otra carpeta de pesos, y el motor
+    habría servido otro modelo con el nombre de Q2_0. `comprobar` corre aquí con Docker y openssl de mentira."""
+
+    def comprobar(self, destino: str, *partes: str) -> subprocess.CompletedProcess:
+        with tempfile.TemporaryDirectory() as t:
+            casa = Path(t)
+            real = casa / "ssd" / destino
+            real.mkdir(parents=True)
+            for parte in partes:   # no vacías: el lanzador exige las dos partes con contenido (2026-11-27)
+                (real / parte).write_text("peso")
+            enlace = casa / ".local/share/ariz/modelos/qwen3.8-flash-next-gsq-rco-q2_0"
+            enlace.parent.mkdir(parents=True)
+            enlace.symlink_to(real)
+            texto = SCRIPT.read_text()
+            cuerpo = texto[:texto.index('case "${1:-}" in')]
+            dobles = ("docker() { case \"$1 ${2:-}\" in 'info ') echo nvidia ;; 'network inspect') echo true ;; "
+                      "*) return 0 ;; esac; }\nopenssl() { echo llave-de-prueba; }\n")
+            # $0 es el lanzador, para que lea su elegido.yaml (Q2_0, relativo a esta casa de prueba).
+            return subprocess.run(["/bin/bash", "-c", dobles + cuerpo + "\ncomprobar && echo pasa\n", str(SCRIPT)],
+                                  env={"HOME": str(casa), "PATH": "/usr/bin:/bin"},
+                                  capture_output=True, text=True, timeout=20)
+
+    def test_un_enlace_a_otra_carpeta_no_pasa(self):
+        r = self.comprobar("otra-cuantizacion", "Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00002-of-00002.gguf")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("no son los pesos de Q2_0", r.stderr)
+
+    def test_la_carpeta_de_q2_0_con_otras_partes_no_pasa(self):
+        r = self.comprobar("qwen3.8-flash-next-gsq-rco-q2_0", "fixture-00002-of-00002.gguf")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("no está entero", r.stderr)
+
+    def test_la_carpeta_de_q2_0_entera_pasa(self):
+        r = self.comprobar("qwen3.8-flash-next-gsq-rco-q2_0", "Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00001-of-00002.gguf",
+                           "Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00002-of-00002.gguf")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("pasa", r.stdout)

@@ -9,7 +9,7 @@
 #
 #   bash integrations/ariz/strata.sh preparar    # sólo la primera vez y a mano: prepara el pack (con red, sin puertos)
 #   bash integrations/ariz/strata.sh importar-mtp DIR   # una vez y a mano: copia la capa MTP ya preparada (sin red)
-#   bash integrations/ariz/strata.sh despertar   # carga el modelo si dormía y espera su respuesta; dice el contexto
+#   bash integrations/ariz/strata.sh despertar   # carga el modelo si dormía y espera su respuesta; dice contexto, salida y qué sirve
 #   bash integrations/ariz/strata.sh elegido    # muestra la variante declarada y su carpeta
 #   bash integrations/ariz/strata.sh elegir VARIANTE   # guarda una variante preparada para el servicio
 #   bash integrations/ariz/strata.sh parar       # para el contenedor (el servicio lo hace solo en reposo)
@@ -19,16 +19,17 @@
 # Requisito previo, una vez y con sudo: NVIDIA Container Toolkit.
 #
 # Qué aísla (lo fija integrations/ariz/test_strata_sh.py):
-#   - imagen fijada por digest (0.2.13-cuda13, publicada en ghcr.io por el repositorio Niko1221/Strata);
-#   - el modelo se monta en SÓLO LECTURA; la carpeta personal no se monta; sólo se escribe en
-#     $HOME/.local/share/ariz/strata-datos (el «pack» que prepara Strata, unos 35 GB, y su capa MTP);
-#   - sin capacidades de Linux, sin escalar privilegios, con tope de procesos y de memoria (46 GB: deja
+#   - imagen fijada por digest (0.2.23-cuda13, publicada en ghcr.io por el repositorio Niko1221/Strata; la unidad de
+#     ariz-core la declara también con STRATA_IMAGEN, que manda);
+#   - el modelo elegido (elegido.yaml; hoy Q2_0), montado en SÓLO LECTURA; la carpeta personal no se monta; sólo se escribe en
+#     $HOME/.local/share/ariz/strata-datos (el «pack» que prepara Strata, unos 38 GB, y su capa MTP);
+#   - sin capacidades de Linux, sin escalar privilegios, con tope de procesos y de memoria (46 GB sin swap: deja
 #     siempre 16 GB al sistema) y 768 MiB de gráfica libres de verdad, como recomienda Strata (aviso #2065):
 #     Strata aplica su reserva al planear la caché de expertos y lo que asigna después se come parte, así que
 #     RESERVA_MIB va por encima de 768 lo justo para que nvidia-smi marque 768 libres (integrations/ariz/README.md);
 #   - «preparar»: con red, porque Strata baja de huggingface.co lo que le falte para el pack; ningún puerto se
-#     publica, al terminar se para, y el servicio nunca la hace. La 0.2.13 no baja la capa MTP: se trae ya
-#     preparada (una carpeta Strata-data/mtp) con «importar-mtp», sin red (integrations/ariz/README.md);
+#     publica, al terminar se para, y el servicio nunca la hace. La capa MTP se trae ya preparada (una carpeta
+#     Strata-data/mtp) con «importar-mtp», sin red (integrations/ariz/README.md);
 #   - servir: en una red interna de Docker sin salida a internet; sólo esta PC llega a su IP, y el único
 #     puerto del anfitrión es el loopback del socket, con llave (Authorization: Bearer).
 set -euo pipefail
@@ -62,8 +63,9 @@ VARIANTE_ELEGIDA=${seleccion[0]}
 MODELO_ELEGIDO=${seleccion[1]}
 if [[ ${1:-} == elegido ]]; then printf '%s %s\n' "$VARIANTE_ELEGIDA" "$MODELO_ELEGIDO"; exit; fi
 
-IMAGEN=${STRATA_IMAGEN:-ghcr.io/niko1221/strata@sha256:b6e1876515d5663047a7cd8dfee5223c8b2d117710eb2a9c285a433fb6e4a703}
-# Otra imagen sólo para medir (banco de eliminatorias), y siempre de Niko1221/Strata por digest.
+IMAGEN=${STRATA_IMAGEN:-ghcr.io/niko1221/strata@sha256:547f07819a53675a7b04f11a9440ad96d75a3218638a83ca0e508ccb293db7d1}
+# 0.2.23-cuda13, la misma que declara ariz-core en systemd/ariz-strata.service (STRATA_IMAGEN), que es la que manda
+# en el servicio. Otra, para medir o volver atrás (0.2.20: sha256:ca619664…), siempre de Niko1221/Strata por digest.
 [[ $IMAGEN =~ ^ghcr\.io/niko1221/strata@sha256:[0-9a-f]{64}$ ]] || { echo "STRATA_IMAGEN no fijada por digest: $IMAGEN" >&2; exit 2; }
 MODELO=${MODELO_DIR:-$MODELO_ELEGIDO}
 # La cuantización que Strata lee en MODELO (su variable MODEL). Se puede cambiar para probar otra
@@ -84,6 +86,14 @@ variante_de_carga() {
   PREPARADO_PROPIO=$DATOS/.preparado-$VARIANTE
 }
 variante_de_carga "${STRATA_MODEL:-$VARIANTE_ELEGIDA}"
+# Las variables de una prueba puntual mandan sobre elegido.yaml sólo en esta carga, y se dice: puestas en el entorno
+# del gestor de systemd cambiaban el modelo del servicio sin que se viera desde fuera, porque /v1/models da el mismo
+# nombre para todas las variantes (2026-11-23).
+if [[ ${1:-} != elegir ]]; then
+  for _v in STRATA_MODEL MODELO_DIR STRATA_FAMILIA STRATA_MEMORIA; do
+    [[ -z ${!_v:-} ]] || echo "aviso: $_v=${!_v} manda sobre elegido.yaml sólo en esta carga (si quedó en el gestor de systemd: systemctl --user unset-environment $_v)" >&2
+  done
+fi
 # La copia de la llave para los clientes (Pixel exige un fichero 600); la del contenedor es 644 porque su
 # root no tiene CAP_DAC_OVERRIDE y no leería un fichero ajeno con 600.
 LLAVE_CLIENTE=$HOME/.config/ariz/llaves/strata.key
@@ -96,6 +106,7 @@ FAMILIA=${STRATA_FAMILIA:-qwen}
 [[ $FAMILIA =~ ^[a-z0-9_-]+$ ]] || { echo "STRATA_FAMILIA no válida: $FAMILIA" >&2; exit 2; }
 # 262,144 = el contexto nativo de Flash Next, el peldaño nativo-262k de Pixel.
 CONTEXTO=${STRATA_CONTEXTO:-262144}
+[[ $CONTEXTO =~ ^[0-9]+$ ]] || { echo "STRATA_CONTEXTO no es un número: $CONTEXTO" >&2; exit 2; }
 SALIDA_MAX=32768
 PUERTO=${STRATA_PUERTO:-8081}
 REPOSO=${STRATA_REPOSO:-5min}   # el modelo reside 5 minutos sin uso
@@ -103,11 +114,11 @@ CARGA_S=${STRATA_CARGA_S:-1200}   # lo que se espera a que el motor responda al 
 RESERVA_MIB=${STRATA_RESERVA_MIB:-1152}   # la que se pide a Strata para que queden 768 MiB libres
 # El borrador que adivina tokens y el modelo comprueba (drafting de Strata). mtp: la capa MTP del modelo, en
 # $DATOS/Strata-data/mtp; con Q2_0 a 262,144 da decode +16 a +41 %, el mismo prefill y 847 MiB libres
-# (integrations/ariz/README.md). off, el de por defecto y el del servicio: sin borrador, hasta que lo decida la cola de
-# eliminatorias. DFlash2 no corre con este pack («needs a native pack»). Sin la capa, Strata arranca igual, sin
-# borrador, y `motor` lo avisa. También se pide con la palabra `borrador=mtp|off` dentro de STRATA_SET, que manda
-# sobre la variable y no llega a Strata: así un brazo de la cola, que sólo pasa STRATA_SET, lo activa sólo para él,
-# y la carga siguiente sin la palabra vuelve el preset a off.
+# (integrations/ariz/README.md). off, el de por defecto y el del servicio: sin borrador (acta de las eliminatorias,
+# 2026-11-17). DFlash2 no corre con este pack («needs a native pack»). Sin la capa, Strata arranca igual, sin
+# borrador, y `poner_borrador` lo avisa. También se pide con la palabra `borrador=mtp|off` dentro de STRATA_SET, que
+# manda sobre la variable y no llega a Strata: así una medida que sólo pasa STRATA_SET lo activa sólo para ella, y la
+# carga siguiente sin la palabra vuelve el preset a off.
 SET=${STRATA_SET:-vram-reserve-mib=$RESERVA_MIB}
 BORRADOR=${STRATA_BORRADOR:-off}
 read -ra _palabras <<< "$SET"; _resto=()
@@ -126,7 +137,10 @@ comun=(--gpus all --ulimit memlock=-1:-1 --shm-size 2g --stop-timeout 120
        -e STRATA_SET="$SET")
 
 # Espera a que `url` responda /models con un modelo cargado (el criterio del healthcheck de la imagen, sin
-# su intervalo de 30 s). Imprime los segundos y el n_ctx. La llave no pasa por la línea de órdenes.
+# su intervalo de 30 s) y comprueba el n_ctx y la salida por defecto. La llave no pasa por la línea de órdenes y se
+# relee en cada intento: quien despierta puede leer la copia del cliente antes de que `motor` la reinstale desde el
+# volumen, y entonces todo era 401 en silencio hasta vencer el plazo (1,200 s, banco del 2026-11-17). Tres 401
+# seguidos son un fallo claro, no un plazo vencido.
 esperar_modelos() {  # url llave plazo_s [contenedor que debe seguir vivo y configurar la salida]
   python3 - "$1" "$2" "$3" "$CONTEXTO" "$SALIDA_MAX" "${4:-}" <<'PY'
 import http.client
@@ -141,15 +155,26 @@ url, archivo_llave, plazo, contexto, salida, vivo = sys.argv[1:]
 destino = urlsplit(url)
 plazo, contexto, salida = float(plazo), int(contexto), int(salida)
 
-def pedir(ruta, timeout, datos=None):
-    # Lee la llave de nuevo: motor la instala antes de abrir el puente.
-    cabeceras = {"Content-Type": "application/json"}
+
+class Respuesta(OSError):
+    def __init__(self, codigo, ruta):
+        super().__init__(f"HTTP {codigo} en {ruta}")
+        self.codigo = codigo
+
+
+def leer_llave():
+    # Sin la copia del cliente (la primera vez, o borrada) se llama igual: la conexión es la que levanta el
+    # servicio, y `motor` la deja escrita antes de cargar. Esperarla aquí sería esperar para siempre.
     try:
-        cabeceras["Authorization"] = "Bearer " + Path(archivo_llave).read_text().strip()
+        return Path(archivo_llave).read_text().strip()
     except FileNotFoundError:
-        if vivo or ruta != destino.path + "/models":
-            raise
-        # Sin copia aún, la primera conexión despierta el socket y motor instala la llave.
+        return ""
+
+
+def pedir(ruta, timeout, llave, datos=None):
+    cabeceras = {"Content-Type": "application/json"}
+    if llave:
+        cabeceras["Authorization"] = "Bearer " + llave
     con = http.client.HTTPConnection(destino.hostname, destino.port, timeout=timeout)
     try:
         con.request("GET" if datos is None else "POST", ruta,
@@ -157,29 +182,42 @@ def pedir(ruta, timeout, datos=None):
                     cabeceras)
         respuesta = con.getresponse()
         if respuesta.status != 200:
-            raise OSError(f"HTTP {respuesta.status} en {ruta}")
+            raise Respuesta(respuesta.status, ruta)
         return json.load(respuesta)
     finally:
         con.close()
 
-t0 = time.monotonic()
+
+t0, rechazos = time.monotonic(), 0
 while True:
     restante = plazo - (time.monotonic() - t0)
     if restante <= 0:
         sys.exit(f'Strata no respondió en {plazo:.0f} s')
+    llave = leer_llave()
     try:
-        modelos = pedir(destino.path + '/models', min(restante, 5) if vivo else restante).get('data') or []
+        modelos = pedir(destino.path + '/models', min(restante, 5) if vivo else restante, llave).get('data') or []
+        rechazos = 0
+    except Respuesta as e:
+        modelos = []
+        # Un 401 sin llave también cuenta: si el servicio ya estaba despierto, `motor` no vuelve a correr y la
+        # copia no aparece sola (revisión de Codex del 2026-11-24, C1: 1,200 intentos sin llave y 20 min de espera).
+        rechazos = rechazos + 1 if e.codigo == 401 else 0
+        if rechazos >= 3 and not llave:
+            sys.exit(f'Strata pide llave y no hay copia en {archivo_llave} (401): el servicio ya estaba despierto')
+        if rechazos >= 3:
+            sys.exit(f'Strata rechaza la llave de {archivo_llave} (401): no es la del volumen que sirve')
     except (OSError, ValueError, http.client.HTTPException):
         modelos = []
+        rechazos = 0
     if modelos:
         n = (modelos[0].get('meta') or {}).get('n_ctx')
         if n != contexto:
             sys.exit(f'Strata informa n_ctx {n}; se esperaba {contexto}')
         try:
-            ajustes = pedir('/settings', 5).get('defaults') or {}
+            ajustes = pedir('/settings', 5, leer_llave()).get('defaults') or {}
             if vivo and ajustes.get('max_tokens') != salida:
-                ajustes = pedir('/settings', 5, {'defaults': {**ajustes, 'max_tokens': salida}})['defaults']
-        except (OSError, ValueError, http.client.HTTPException) as exc:
+                ajustes = pedir('/settings', 5, leer_llave(), {'defaults': {**ajustes, 'max_tokens': salida}})['defaults']
+        except (OSError, ValueError, KeyError, http.client.HTTPException) as exc:
             sys.exit(f'No se pudieron comprobar los ajustes de salida de Strata: {exc}')
         if ajustes.get('max_tokens') != salida:
             sys.exit(f"Strata informa salida por defecto {ajustes.get('max_tokens')}; se esperaba {salida}")
@@ -210,8 +248,9 @@ if b == "mtp" and not os.path.isdir("/data/Strata-data/mtp/rt"):
 ' "$BORRADOR"
 }
 
-# La carpeta del modelo tiene que ser la de esa variante: qwen3.8-flash-next-gsq-rco-[<familia>-][<sufijo>-]<cuant>.
-# Así un MODELO_DIR equivocado no puede cargar otros pesos con el pack (o la marca) de una variante.
+# La carpeta del modelo tiene que ser la de esa variante, mirada por su destino real:
+# qwen3.8-flash-next-gsq-rco-[<familia>-][<sufijo>-]<cuant>. Así un MODELO_DIR o un enlace equivocados no cargan otros
+# pesos con el nombre, el pack o la marca de una variante (revisión de Codex del 2026-11-24, C2).
 carpeta_esperada() {
   local f=""; [[ $FAMILIA != qwen ]] && f="$FAMILIA-"
   echo "qwen3.8-flash-next-gsq-rco-$f${SUFIJO:+$SUFIJO-}${CUANT,,}"
@@ -219,15 +258,21 @@ carpeta_esperada() {
 modelo_casa() {
   local real; real=$(basename -- "$(readlink -f -- "$MODELO")")
   [[ $real == "$(carpeta_esperada)" ]] || {
-    echo "MODELO_DIR ($real) no es la carpeta de $VARIANTE con familia $FAMILIA ($(carpeta_esperada)): pesos y pack no casarían" >&2; exit 2; }
+    echo "$MODELO lleva a $real, no a $(carpeta_esperada): no son los pesos de $VARIANTE con familia $FAMILIA" >&2; exit 2; }
 }
 
+# Las dos partes GGUF tienen que estar y no vacías. Las de Q2_0 se conocen por su nombre: una carpeta de Q2_0 con
+# otras partes tampoco pasa (C2).
+PARTE_Q2_0=Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00002-of-00002.gguf
 pesos_presentes() {
   local primero
+  if [[ $VARIANTE == Q2_0 && $FAMILIA == qwen && ! -s $MODELO/$PARTE_Q2_0 ]]; then
+    echo "$MODELO no tiene $PARTE_Q2_0: el modelo no está entero" >&2; return 2
+  fi
   for primero in "$MODELO"/*-00001-of-00002.gguf; do
     [[ -s $primero && -s ${primero%-00001-of-00002.gguf}-00002-of-00002.gguf ]] && return
   done
-  echo "Faltan los dos fragmentos GGUF de $VARIANTE en $MODELO" >&2
+  echo "Faltan los dos fragmentos GGUF de $VARIANTE en $MODELO: el modelo no está entero" >&2
   return 2
 }
 
@@ -238,7 +283,7 @@ pack_preparado() {
 
 comprobar() {
   modelo_casa
-  pesos_presentes
+  pesos_presentes || exit 2
   [[ $(docker info 2>/dev/null) == *nvidia* ]] || { echo "Falta NVIDIA Container Toolkit" >&2; exit 1; }
   mkdir -p "$DATOS"; chmod 777 "$DATOS"   # la escribe el usuario del contenedor, cuyo uid no es el tuyo
   [[ -s $DATOS/api_key ]] || { openssl rand -hex 24 > "$DATOS/api_key"; chmod 644 "$DATOS/api_key"; }
@@ -352,13 +397,19 @@ PY
     echo "Capa MTP importada; la usa la carga con STRATA_BORRADOR=mtp (por defecto, off, no se usa)." ;;
 
   despertar)   # desde fuera, como un cliente: la primera petición carga el modelo
+    # Sin la copia del cliente y con el volumen ya preparado, se repone como hace `motor`: si el servicio ya
+    # estaba despierto, `motor` no vuelve a correr (C1).
+    if [[ ! -s $LLAVE_CLIENTE && -s $DATOS/api_key ]]; then
+      install -d -m 700 "$(dirname "$LLAVE_CLIENTE")"; install -m 600 "$DATOS/api_key" "$LLAVE_CLIENTE"
+    fi
     esperar_modelos "http://127.0.0.1:$PUERTO/v1" "$LLAVE_CLIENTE" "$CARGA_S"
-    # Qué pesos y qué volumen sirve de verdad (lo anota quien despierta: la cola de eliminatorias, en su estado).
+    # Qué sirve de verdad: la imagen, los pesos y el volumen montados (lo anota quien despierta).
+    i=$(docker inspect -f '{{.Config.Image}}' "$NOMBRE" 2>/dev/null || true)
     m=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/models"}}{{.Source}}{{end}}{{end}}' "$NOMBRE" 2>/dev/null || true)
     d=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' "$NOMBRE" 2>/dev/null || true)
     if [[ -n $m ]]; then
       f=$( (cd "$m" 2>/dev/null && stat -L -c '%n %s %i' -- *.gguf 2>/dev/null | tr '\n' ';') || true)
-      echo "montado: /models=$m ($f) /data=$d"
+      echo "montado: imagen=$i /models=$m ($f) /data=$d"
     fi ;;
 
   *) echo "uso: $0 {elegido|elegir VARIANTE|preparar|importar-mtp DIR|despertar|parar|borrar|motor|puente}" >&2; exit 2 ;;
