@@ -1,12 +1,12 @@
 ---
 id: encargo:strata/2026-11-27-perfil-personal-y-strata-por-defecto
 titulo: Hermes personal de fábrica y Strata con un modelo elegido cambiable
-estado: en-curso
+estado: pendiente
 creado: 2026-11-27
 repositorio: celulas/strata
 abre: false
-ejecutor: codex
-modelo: gpt-6.2-sol
+ejecutor: claude
+modelo: claude-opus-5-5
 coordinador: claude-opus-5-5
 hilo: hermes-en-ariz
 turno: operador
@@ -35,8 +35,20 @@ estimacion_tokens:
   excluidos: 0
   criterio: mismo operador/modelo/esfuerzo/plan; líneas entre 0.5 y 2 veces el pronóstico; p90 rango más próximo
   limitacion: menos de cinco casos similares
-aprobacion:
-  por: hiram
+lineas_estimadas: 200
+aprobaciones_anteriores:
+- por: hiram
+  via: sesion
+  en: '2026-11-27T22:40:05+00:00'
+  escalon: 2
+  techo_usd: 0.0
+  caduca_en: '2026-12-04T22:40:05+00:00'
+  huella: sha256:4a31e42126cb10fb16be137fc5ff6aaadd9c019a4ca7c3453cdb92e4c55b0f54
+  ordenes: ba92c9210dfb c95cdb2629e5 f737e7b6b847
+  sesion: claude-2026-11-27-c614cc85
+  head: b2ec64956fdca9f7968363e2dbd2ecbd132ec17e
+  huella_recibo: sha256:58ab6437ddac09d951d49d7577b7c0af711cfc4346a67bb6b3e4b196c19263d8
+- por: hiram
   via: sesion
   en: '2026-11-28T00:52:07+00:00'
   escalon: 2
@@ -53,19 +65,6 @@ aprobacion:
     sustituye: '2026-11-27T22:40:05+00:00'
     head_actual: f2a457c57bebdc269889d43e2895a1f596c420ca
   huella_recibo: sha256:43f8a12d5aebe717948cb2bf25d78343c31da4e8c676ff62f2150365b3b52464
-lineas_estimadas: 200
-aprobaciones_anteriores:
-- por: hiram
-  via: sesion
-  en: '2026-11-27T22:40:05+00:00'
-  escalon: 2
-  techo_usd: 0.0
-  caduca_en: '2026-12-04T22:40:05+00:00'
-  huella: sha256:4a31e42126cb10fb16be137fc5ff6aaadd9c019a4ca7c3453cdb92e4c55b0f54
-  ordenes: ba92c9210dfb c95cdb2629e5 f737e7b6b847
-  sesion: claude-2026-11-27-c614cc85
-  head: b2ec64956fdca9f7968363e2dbd2ecbd132ec17e
-  huella_recibo: sha256:58ab6437ddac09d951d49d7577b7c0af711cfc4346a67bb6b3e4b196c19263d8
 evidencia_verificacion:
 - comando: python3 -m pytest -q integrations/ariz/test_strata_sh.py
   codigo: 0
@@ -99,6 +98,14 @@ tokens_reales:
   - 01a21f93-f87a-7670-977e-b090fbfefa93
   - codex-2026-11-27-fbfefa93
   atribucion: sesiones enlazadas y descendientes con padre acreditado; otras sesiones no se atribuyen
+relevos:
+- de: codex
+  modelo_de: gpt-6.2-sol
+  a: claude
+  modelo_a: claude-opus-5-5
+  por: claude
+  en: '2026-11-28T08:19:53+00:00'
+  razon: 'Hiram, 2026-11-28 01:29 (h-20261128-438c8d88): Codex sólo revisa esta semana; las correcciones las hace Claude con un subagente y Codex revisa.'
 ---
 
 # Hermes personal de fábrica y Strata con un modelo elegido cambiable
