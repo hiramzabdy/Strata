@@ -21,7 +21,7 @@
 # Qué aísla (lo fija integrations/ariz/test_strata_sh.py):
 #   - imagen fijada por digest (0.2.23-cuda13, publicada en ghcr.io por el repositorio Niko1221/Strata; la unidad de
 #     ariz-core la declara también con STRATA_IMAGEN, que manda);
-#   - el modelo elegido (elegido.yaml; hoy Q2_0), montado en SÓLO LECTURA; la carpeta personal no se monta; sólo se escribe en
+#   - el modelo elegido (elegido.yaml: IQ3_S con su tabla Q8_0), montado en SÓLO LECTURA; la carpeta personal no se monta; sólo se escribe en
 #     $HOME/.local/share/ariz/strata-datos (el «pack» que prepara Strata, unos 38 GB, y su capa MTP);
 #   - sin capacidades de Linux, sin escalar privilegios, con tope de procesos y de memoria (55 GiB sin swap, dentro
 #     de ariz-inferencia.slice, la caja de ariz-core que suma a todos los motores bajo el mismo techo) y 768 MiB de
@@ -160,21 +160,31 @@ PUERTO=${STRATA_PUERTO:-8081}
 REPOSO=${STRATA_REPOSO:-5min}   # el modelo reside 5 minutos sin uso
 CARGA_S=${STRATA_CARGA_S:-1200}   # lo que se espera a que el motor responda al cargar
 RESERVA_MIB=${STRATA_RESERVA_MIB:-1152}   # la que se pide a Strata para que queden 768 MiB libres
+# IQ3_S sirve la configuración que ganó en su banco (/mnt/ssd/bancos/iq3_s-20261128/RESULTADOS.md): la tabla engram
+# Q8_0 de su carpeta, KV de 8 bits, 32,768 de KV residente en la gráfica y DFlash2 con el vocabulario latino.
+TABLA_Q8=Qwen3.8-Flash-Next-engram-Q8_0.gguf_file
+SET_DE_FABRICA="vram-reserve-mib=$RESERVA_MIB"
+if [[ $CUANT == IQ3_S ]]; then
+  SET_DE_FABRICA+=" kv=int8 kv-resident=32768 kv-grow=off STRATA_RESIDENT_HEADROOM_GIB=2 STRATA_SSD_GBPS=1.8"
+  if [[ -s $MODELO/$TABLA_Q8 ]]; then SET_DE_FABRICA+=" ple-gguf=/models/$TABLA_Q8"
+  else echo "aviso: falta $TABLA_Q8 en $MODELO; IQ3_S carga la tabla IQ4_NL de sus pesos" >&2; fi
+fi
 # El borrador que adivina tokens y el modelo comprueba (drafting de Strata). mtp: la capa MTP del modelo, en
 # $DATOS/Strata-data/mtp; con Q2_0 a 262,144 da decode +16 a +41 %, el mismo prefill y 847 MiB libres
-# (integrations/ariz/README.md). off, el de por defecto y el del servicio: sin borrador (acta de las eliminatorias,
-# 2026-11-17). DFlash2 no corre con este pack («needs a native pack»). Sin la capa, Strata arranca igual, sin
+# (integrations/ariz/README.md). off: sin borrador, el de por defecto salvo en IQ3_S (acta de las eliminatorias).
+# auto: el que elige Strata, DFlash2 con un pack nativo como el de IQ3_S; con el de Q2_0 no corre («needs a native
+# pack»). Sin la capa, Strata arranca igual, sin
 # borrador, y `poner_borrador` lo avisa. También se pide con la palabra `borrador=mtp|off` dentro de STRATA_SET, que
 # manda sobre la variable y no llega a Strata: así una medida que sólo pasa STRATA_SET lo activa sólo para ella, y la
 # carga siguiente sin la palabra vuelve el preset a off.
-SET=${STRATA_SET:-vram-reserve-mib=$RESERVA_MIB}
-BORRADOR=${STRATA_BORRADOR:-off}
+SET=${STRATA_SET:-$SET_DE_FABRICA}
+if [[ $CUANT == IQ3_S ]]; then BORRADOR=${STRATA_BORRADOR:-auto}; else BORRADOR=${STRATA_BORRADOR:-off}; fi
 read -ra _palabras <<< "$SET"; _resto=()
 for _w in "${_palabras[@]}"; do
   case $_w in borrador=*) BORRADOR=${_w#borrador=} ;; *) _resto+=("$_w") ;; esac
 done
-SET="${_resto[*]}"; [[ -n $SET ]] || SET=vram-reserve-mib=$RESERVA_MIB
-[[ $BORRADOR == mtp || $BORRADOR == off ]] || { echo "STRATA_BORRADOR sólo mtp u off: $BORRADOR" >&2; exit 2; }
+SET="${_resto[*]}"; [[ -n $SET ]] || SET=$SET_DE_FABRICA
+[[ $BORRADOR =~ ^(mtp|off|auto)$ ]] || { echo "STRATA_BORRADOR sólo mtp, off o auto: $BORRADOR" >&2; exit 2; }
 
 comun=(--gpus all --ulimit memlock=-1:-1 --shm-size 2g --stop-timeout 120
        --cap-drop ALL --security-opt no-new-privileges --pids-limit 4096
@@ -183,6 +193,7 @@ comun=(--gpus all --ulimit memlock=-1:-1 --shm-size 2g --stop-timeout 120
        -e MODEL_PATH=/models -e FAMILY="$FAMILIA" -e MODEL="$CUANT" -e CONTEXT="$CONTEXTO" -e PARALLEL=1
        -e API_KEY_FILE=/data/api_key -e TUNE=skip
        -e STRATA_SET="$SET")
+[[ $CUANT != IQ3_S ]] || comun+=(-e DRAFT_VOCAB=latin)
 
 # Espera a que `url` responda /models con un modelo cargado (el criterio del healthcheck de la imagen, sin
 # su intervalo de 30 s) y comprueba el n_ctx y la salida por defecto. La llave no pasa por la línea de órdenes y se
@@ -286,10 +297,11 @@ poner_borrador() {
     --entrypoint /opt/strata/terminal/python/bin/python3 "$IMAGEN" -c '
 import json, os, sys
 b, p = sys.argv[1], "/data/config/strata/launch-presets/docker.json"
+v = None if b == "auto" else b
 if os.path.exists(p):
     d = json.load(open(p))
-    if d.get("drafting") != b:
-        d["drafting"] = b
+    if d.get("drafting") != v:
+        d["drafting"] = v
         json.dump(d, open(p, "w"), indent=2)
 if b == "mtp" and not os.path.isdir("/data/Strata-data/mtp/rt"):
     print("aviso: no está la capa MTP (Strata-data/mtp/rt); Strata arranca sin borrador (strata.sh importar-mtp)", file=sys.stderr)

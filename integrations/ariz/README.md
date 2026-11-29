@@ -1,6 +1,7 @@
 # Strata en espera para Ariz
 
-`strata.sh` sirve el modelo declarado en `elegido.yaml` (hoy Qwen 3.8 Flash Next Q2_0) desde la imagen publicada de
+`strata.sh` sirve el modelo declarado en `elegido.yaml` (Qwen 3.8 Flash Next IQ3_S con la tabla engram Q8_0 de su carpeta, KV de 8 bits y DFlash2 con el vocabulario
+latino, la configuración que ganó en `/mnt/ssd/bancos/iq3_s-20261128/RESULTADOS.md`) desde la imagen publicada de
 Strata, por digest, aislado en Docker y cargado a
 demanda. Lo usa un servicio de usuario que se declara e instala desde `ariz-core` (`systemd/ariz-strata.socket` y
 `ariz-strata.service`, `runtime.yaml`): aquí vive el código; allí, la declaración.
@@ -125,8 +126,8 @@ Medido antes con la 0.2.13:
 
 ## El borrador MTP
 
-Por defecto, sin borrador (acta de las eliminatorias, 2026-11-17): DFlash2 no corre con el pack Q2_0 y la capa MTP
-se trae preparada. Con MTP, medido con la 0.2.13, el decode
+Con IQ3_S, el borrador es `auto`: Strata usa DFlash2, que corre con su pack nativo. Con Q2_0, por defecto sin
+borrador (acta de las eliminatorias, 2026-11-17): DFlash2 no corre con el pack Q2_0 y la capa MTP se trae preparada. Con MTP, medido con la 0.2.13, el decode
 sube entre un 16 y un 41 % (85 → 106 t/s a 8K sin razonar), con el mismo prefill y 847 MiB libres. La aceptación se
 midió con prosa sintética; con código puede ser otra. La capa (unos 6.5 GB) entra una vez, sin red, con
 `strata.sh importar-mtp <carpeta>`, y se activa con `STRATA_BORRADOR=mtp`, o con la palabra `borrador=mtp` dentro de
