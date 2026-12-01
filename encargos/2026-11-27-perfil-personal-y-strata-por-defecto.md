@@ -9,8 +9,8 @@ ejecutor: claude
 modelo: claude-opus-5-5
 coordinador: claude-opus-5-5
 hilo: hermes-en-ariz
-turno: hiram
-turno_desde: 2026-11-28
+turno: operador
+turno_desde: 2026-12-01
 revision: revisado
 esfuerzo: alto
 estimacion_tokens:
@@ -31,7 +31,7 @@ estimacion_tokens:
     mediana: null
     p90: null
   casos: []
-  excluidos: 1
+  excluidos: 2
   criterio: mismo operador/modelo/esfuerzo/plan; líneas entre 0.5 y 2 veces el pronóstico; p90 rango más próximo
   limitacion: menos de cinco casos similares
 lineas_estimadas: 200
@@ -75,54 +75,7 @@ aprobaciones_anteriores:
   sesion: claude-2026-11-27-d4a6f46a
   head: d6143d520a3fa568008e4a59c0548a688550d452
   huella_recibo: sha256:17cea7809ad0491185ecd71170c67149371e0706c1e65ea2a1f8dceae316ed02
-evidencia_verificacion:
-- comando: python3 -m pytest -q integrations/ariz/test_strata_sh.py
-  codigo: 0
-- comando: bash integrations/ariz/strata.sh elegido
-  codigo: 0
-- comando: python3 -B -m pytest -q integrations/ariz/test_hermes_compactacion.py
-  codigo: 0
-- comando: python3 -B -m unittest discover -s "$ARIZ_RAIZ/ariz-core/tests" -p test_hermes.py
-  codigo: 0
-entrega:
-  en: '2026-11-28T09:53:28+00:00'
-  por: claude
-  sesion: claude-2026-11-27-d4a6f46a
-  sesion_harness: local_2c8ef387-caba-4d24-b411-6b54d4a6f46a
-  repositorios:
-    ariz-core:
-      head: 1d7f75ff1311f28a7b3c48224bc14170e6dbd8ed
-      modificado: false
-      declarado: true
-    ariz-intelligence:
-      head: 42f5c2195f164562bb82a39e44b67eca88d75272
-      modificado: true
-    celulas/strata:
-      head: 2eea1de094bce40856562908e43b89a8899022c2
-      modificado: true
-      declarado: true
-  fuera_de_alcance:
-  - '(no se pudo calcular): la historia entregada no desciende del HEAD sellado'
-tokens_reales:
-  fuente: datos/uso/operadores.jsonl
-  por_operador: {}
-  procesados: 0
-  sesiones: []
-  sin_atribuir: []
-  sin_medida:
-  - claude-2026-11-27-d4a6f46a
-  - local_2c8ef387-caba-4d24-b411-6b54d4a6f46a
-  atribucion: sesiones enlazadas y descendientes con padre acreditado; otras sesiones no se atribuyen
-relevos:
-- de: codex
-  modelo_de: gpt-6.2-sol
-  a: claude
-  modelo_a: claude-opus-5-5
-  por: claude
-  en: '2026-11-28T08:19:53+00:00'
-  razon: 'Hiram, 2026-11-28 01:29 (h-20261128-438c8d88): Codex sólo revisa esta semana; las correcciones las hace Claude con un subagente y Codex revisa.'
-aprobacion:
-  por: hiram
+- por: hiram
   via: sesion
   en: '2026-11-28T09:53:21+00:00'
   escalon: 2
@@ -137,7 +90,111 @@ aprobacion:
     sustituye: '2026-11-28T08:30:16+00:00'
     techo_anterior_usd: 0.0
   huella_recibo: sha256:891ac76532c6084016451ae02c837de541924ec0d7ab37d2c510dd43d100012e
-accion: revisar
+tokens_reales:
+  fuente: datos/uso/operadores.jsonl
+  por_operador:
+    claude:
+      procesados: 84504996
+      nuevos: 1473471
+      relectura: 83031525
+      sesiones:
+      - claude:63ba0b03-2cde-441a-9605-b56012ba6ed5
+      sin_desglose: []
+      puntos_ventana: null
+  procesados: 84504996
+  sesiones:
+  - claude:63ba0b03-2cde-441a-9605-b56012ba6ed5
+  sin_atribuir: []
+  sin_medida:
+  - local_42c1e763-4603-4cbe-a60a-f29df5f64dc5
+  atribucion: sesiones enlazadas y descendientes con padre acreditado; otras sesiones no se atribuyen
+relevos:
+- de: codex
+  modelo_de: gpt-6.2-sol
+  a: claude
+  modelo_a: claude-opus-5-5
+  por: claude
+  en: '2026-11-28T08:19:53+00:00'
+  razon: 'Hiram, 2026-11-28 01:29 (h-20261128-438c8d88): Codex sólo revisa esta semana; las correcciones las hace Claude con un subagente y Codex revisa.'
+aprobacion:
+  por: hiram
+  via: sesion
+  en: '2026-12-01T21:10:26+00:00'
+  escalon: 2
+  techo_usd: 0.0
+  caduca_en: '2026-12-08T21:10:26+00:00'
+  huella: sha256:6de562f8ad2ff85014253d67fee7da0fac7b45355f5f7829ed2c6931c55d7ccc
+  ordenes: 46646f347b5a ba92c9210dfb c95cdb2629e5 f737e7b6b847
+  sesion: claude-2026-11-30-f5f64dc5
+  head: dbbb4e4867e50d65474f20df35f163064ec85b13
+  conserva_base:
+    razon: 'Hiram, 2026-12-01 15:10, en la sesión principal: el objetivo y el criterio dicen IQ3_S, el elegido vigente desde el 2026-11-29 (h-20261129-52861b5e), en vez de Q2_0; sin órdenes nuevas ni techo'
+    head: dbbb4e4867e50d65474f20df35f163064ec85b13
+    de_sello: '2026-11-28T09:53:21+00:00'
+    sustituye: '2026-11-28T09:53:21+00:00'
+    head_actual: 78fe07ddb995c059c3ace1ea5c579a02c5f77fd2
+    entrega_apartada:
+      en: '2026-11-28T09:53:28+00:00'
+      head: 2eea1de094bce40856562908e43b89a8899022c2
+  huella_recibo: sha256:f09ddcaaa4a5b8d2e8f966778af41873b598462feb864a9adbaacd01566f9f33
+entregas_anteriores:
+- entrega:
+    en: '2026-11-28T09:53:28+00:00'
+    por: claude
+    sesion: claude-2026-11-27-d4a6f46a
+    sesion_harness: local_2c8ef387-caba-4d24-b411-6b54d4a6f46a
+    repositorios:
+      ariz-core:
+        head: 1d7f75ff1311f28a7b3c48224bc14170e6dbd8ed
+        modificado: false
+        declarado: true
+      ariz-intelligence:
+        head: 42f5c2195f164562bb82a39e44b67eca88d75272
+        modificado: true
+      celulas/strata:
+        head: 2eea1de094bce40856562908e43b89a8899022c2
+        modificado: true
+        declarado: true
+    fuera_de_alcance:
+    - '(no se pudo calcular): la historia entregada no desciende del HEAD sellado'
+  evidencia_verificacion:
+  - comando: python3 -m pytest -q integrations/ariz/test_strata_sh.py
+    codigo: 0
+  - comando: bash integrations/ariz/strata.sh elegido
+    codigo: 0
+  - comando: python3 -B -m pytest -q integrations/ariz/test_hermes_compactacion.py
+    codigo: 0
+  - comando: python3 -B -m unittest discover -s "$ARIZ_RAIZ/ariz-core/tests" -p test_hermes.py
+    codigo: 0
+  turno: hiram
+  apartada_en: '2026-12-01T21:10:26+00:00'
+  razon: 'Hiram, 2026-12-01 15:10, en la sesión principal: el objetivo y el criterio dicen IQ3_S, el elegido vigente desde el 2026-11-29 (h-20261129-52861b5e), en vez de Q2_0; sin órdenes nuevas ni techo'
+evidencia_verificacion:
+- comando: python3 -m pytest -q integrations/ariz/test_strata_sh.py
+  codigo: 0
+- comando: bash integrations/ariz/strata.sh elegido
+  codigo: 0
+- comando: python3 -B -m pytest -q integrations/ariz/test_hermes_compactacion.py
+  codigo: 0
+- comando: python3 -B -m unittest discover -s "$ARIZ_RAIZ/ariz-core/tests" -p test_hermes.py
+  codigo: 0
+entrega:
+  en: '2026-12-01T21:11:28+00:00'
+  por: claude
+  sesion: claude-2026-11-30-f5f64dc5
+  sesion_harness: local_42c1e763-4603-4cbe-a60a-f29df5f64dc5
+  repositorios:
+    ariz-core:
+      head: cc9c43fc14a4d426649cdaf3555bffeb6a83093a
+      modificado: false
+      declarado: true
+    ariz-intelligence:
+      head: 501ca01a0e18cec7ed31281dadd03dcda10a7d20
+      modificado: true
+    celulas/strata:
+      head: 8722cf4ac06762566fd5d1f00b6ab0a949bcb304
+      modificado: true
+      declarado: true
 ---
 
 # Hermes personal de fábrica y Strata con un modelo elegido cambiable
@@ -148,7 +205,7 @@ Que el perfil por defecto de Hermes en la PC, la entrada local de Hiram a su má
 compacte a 224Ki con objetivo de 64Ki y salida de 32Ki, y sin más restricciones que las que Hermes trae de fábrica; y
 que Strata cargue siempre su modelo con esa configuración, con un único «modelo elegido» declarado en un solo sitio y
 cambiable con una orden que pueda usar cualquier cliente, el propio Hermes incluido. Hoy el elegido es Qwen3.8 Flash
-Next Q2_0.
+Next IQ3_S (Hiram, 2026-11-29, h-20261129-52861b5e; al sellar el 2026-11-27 era Q2_0).
 
 ## Alcance
 
@@ -205,7 +262,7 @@ Next Q2_0.
 
 ## Criterio de aceptación
 
-- `strata.sh elegido` imprime `Q2_0` y su carpeta; `strata.sh elegir` con una variante cuya carpeta no casa sale con
+- `strata.sh elegido` imprime `IQ3_S` y su carpeta (el de fábrica desde el 2026-11-29; al sellar, `Q2_0`); `strata.sh elegir` con una variante cuya carpeta no casa sale con
   error sin escribir nada.
 - Al despertar, `strata.sh` informa `n_ctx` 262,144.
 - `hermes.py` toma el modelo de Strata del fichero declarado (prueba con un `elegido.yaml` de prueba).
