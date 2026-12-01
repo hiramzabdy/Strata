@@ -354,6 +354,14 @@ class ModeloElegido(unittest.TestCase):
         self.assertIn("IQ2_XS", self.elegido.read_text())   # la confirmada sigue viva tras el fallo del primero
         self.assertIn("IQ2_XS", self.ejecutar("elegido").stdout)
 
+    def test_una_seleccion_invalida_no_deja_cerrojo_ni_carpeta(self):
+        """Revisión de Codex del 2026-12-01, C4: `elegir IQ2_XS`, sin su carpeta, salía con 2 pero dejaba
+        `elegido.yaml.lock` vacío. Se valida antes de tomar el cerrojo: lo rechazado no crea nada."""
+        r = self.ejecutar("elegir", "IQ2_XS")
+        self.assertEqual(r.returncode, 2)
+        self.assertFalse(self.elegido.parent.exists())   # ni el vivo, ni su cerrojo, ni la carpeta del estado
+        self.assertEqual(self.ejecutar("elegido").stdout.split()[0], "Q2_0")
+
     def test_una_carpeta_no_valida_sale_con_mensaje_y_codigo_1(self):
         for carpeta in ("5", "[a, b]", "null", "/etc", ".local/share/ariz/modelos/../../x", "modelos/otra", ".local/share/ariz/modelos"):
             self.fabrica.write_text(f"variante: Q2_0\ncarpeta: {carpeta}\n")
