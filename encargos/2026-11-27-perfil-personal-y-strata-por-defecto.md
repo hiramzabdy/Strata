@@ -313,7 +313,7 @@ Base de Strata `b2ec64956` y del núcleo `2a7a227b`. En la base pasaban 13 prueb
 | Selección desde Hermes Ariz | `26b031e1` | +32 / −32 | 28 pruebas. Una corrida de prueba usa la variante de otro `elegido.yaml`. |
 | Compactación del contexto total | `a252b9478` | +191 | 2 pruebas. En el diálogo sintético de 235,405 tokens quedaron 64,074 estimados con el nuevo motor y 91,234 con el de fábrica. Una petición indivisible se conservó y se informó el exceso. |
 
-El perfil por defecto carga `ariz-compactacion` con disparo a 229,376 y objetivo de 65,536 tokens totales estimados. El tope de salida es 32,768 en Hermes y Strata. Las rutas principal, auxiliares y de delegación se fijaron a Strata. Aprobaciones, memoria, curador y skills coinciden con `DEFAULT_CONFIG` de `hermes_cli/config_defaults.py` de Hermes Agent instalado el día de la prueba, con HEAD fechado el 2026-11-23. La copia anterior sigue junto al perfil con permisos 0600. Queda la revisión independiente de la ficha.
+El perfil por defecto carga `ariz-compactacion` con disparo a 229,376 y objetivo de 65,536 tokens totales estimados. El tope de salida de 32,768 lo cumple Hermes; Strata lo da como valor por defecto (límite decidido por Hiram, h-20261128-edf5e180). Las rutas principal, auxiliares y de delegación se fijaron a Strata. Aprobaciones, memoria, curador y skills coinciden con `DEFAULT_CONFIG` de `hermes_cli/config_defaults.py` de Hermes Agent instalado el día de la prueba, con HEAD fechado el 2026-11-23. La copia anterior sigue junto al perfil con permisos 0600. Queda la revisión independiente de la ficha.
 
 **Correcciones de la revisión (2026-11-28).** Claude corrigió los hallazgos de `anexos/2026-11-27-perfil-personal-y-strata-por-defecto/revision-claude-2026-11-28.yaml` (el ALTA ya estaba en `ariz-core` `271ba7dd`) en las ramas `claude/perfil-correcciones` de la célula (desde `ariz`, base `9c4349439`) y del núcleo (desde `main`, base `73a0ea31`). Nada integrado ni empujado. El plugin instalado, un enlace a la carpeta de la célula, queda con el código viejo hasta integrar; su copia anterior está en `/home/hiram/.hermes/plugins/ariz-compactacion.2026-11-28.antes`.
 
@@ -333,4 +333,17 @@ Sin tocar: el docstring de `hermes.py` (lo restaura `claude/catalogo-correccione
 | Commit | Hallazgo | Qué cambia |
 | --- | --- | --- |
 | `feeddac7f` | C1, ALTA | `strata.sh elegir` toma un `flock` sobre `elegido.yaml.lock` que cubre escribir, despertar y deshacer; el despertar hijo no hereda el descriptor. Dos `elegir` cruzados ya no se pisan: el segundo espera y la elección confirmada sobrevive. Prueba nueva con la orden de Codex; falla con el código anterior. |
-| `2eea1de09` | C2, ALTA | **Queda como límite, no corregido.** Strata no tiene ajuste de tope de salida por petición: `defaults.max_tokens` sólo rellena lo que el cliente omite (`with_shared`, `terminal/serve/server.py`), y `clean_shared_defaults` no admite otro tope; además `max_tokens` 0 o -1 pide el resto del contexto. Hacer cumplir 32,768 pide cambiar el servidor de Strata o un proxy delante, y el servicio corre una imagen por digest. Hoy el tope lo mantiene el cliente (Hermes, `providers.strata.extra_body.max_tokens`). El README de `integrations/ariz` lo dice con la evidencia de Codex (40,000 llegó al motor) y una prueba lo fija. «El tope de salida es 32,768 en Hermes y Strata», más arriba, debe leerse como valor por defecto en Strata. |
+| `2eea1de09` | C2, ALTA | **Queda como límite, decidido por Hiram el 2026-11-28 (h-20261128-edf5e180).** Strata no tiene ajuste de tope de salida por petición: `defaults.max_tokens` sólo rellena lo que el cliente omite (`with_shared`, `terminal/serve/server.py`), y `clean_shared_defaults` no admite otro tope; además `max_tokens` 0 o -1 pide el resto del contexto. Hacer cumplir 32,768 pide cambiar el servidor de Strata o un proxy delante, y el servicio corre una imagen por digest. El tope lo cumple el cliente (Hermes, `providers.strata.extra_body.max_tokens`) y Strata acepta lo que le pidan. El README de `integrations/ariz` lo dice con la evidencia de Codex (40,000 llegó al motor) y una prueba lo fija. |
+
+**Al día con `ariz` y `main` (2026-12-01).** Claude trajo `ariz` (`78fe07ddb`: IQ3_S de fábrica con la tabla Q8_0, KV
+int8 y DFlash2 latino; h-20261129-52861b5e y h-20261129-60a2a29c) a la rama de la célula y `main` (`522b79c6`) a la
+del núcleo, las dos en `claude/perfil-al-dia`, que sigue a `claude/perfil-correcciones`. Nada integrado ni empujado.
+
+| Repositorio | Commit | Qué resuelve |
+| --- | --- | --- |
+| `celulas/strata` | `7c8c004c3` | `elegido.yaml` de fábrica es IQ3_S y conserva el comentario del vivo; la prueba salta esa línea; el README deja de decir que la fábrica es Q2_0 y que sólo Q2_0 está en disco. |
+| `ariz-core` | `cc9c43fc` | `docs/20-tres-maquinas.md` sin la referencia a `docs/19-cyxpc.md`, que `main` retiró; `_fallos_de_pixel` con `modelo_admitido`; una línea menos en `hermes.py` para quedar en el tope de 75,755. |
+
+Donde el Objetivo y el Criterio dicen Q2_0, hoy `strata.sh elegido` imprime IQ3_S y su carpeta, el elegido vigente.
+La Verificación sale 0 en las cuatro órdenes: 36 pruebas del lanzador (una saltada, sin Pixel), `elegido`, 3 de la
+compactación y 32 de `test_hermes` con `ARIZ_RAIZ` apuntando a las dos ramas.
