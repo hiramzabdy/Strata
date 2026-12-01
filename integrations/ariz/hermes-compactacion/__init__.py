@@ -1,5 +1,6 @@
 """Motor de contexto personal que presupuesta todo lo retenido después de compactar."""
 
+from collections import deque
 from contextvars import ContextVar
 import logging
 
@@ -11,11 +12,26 @@ NOMBRE = "ariz-compactacion"
 _cola = ContextVar("ariz_compactacion_cola", default=None)
 _log = logging.getLogger(__name__)
 _MARGEN_MARCADORES = 512  # Marcador de resumen, roles y referencias que añade Hermes al ensamblar.
-# `current_tokens` es un conteo real y `messages` se estima: su diferencia mezcla contexto fijo (esquemas de
-# herramientas) y error del estimador, y sólo con esos dos datos no se separan. Se reparte a medias: la mitad es fija y
-# la otra mitad es un error proporcional que también afectará a lo que se retenga. Así ninguna hipótesis extrema domina:
-# cargarlo todo como fijo dejaba la cola en 10 mensajes con un tokenizador un 10 % más denso.
-_FRACCION_FIJA = 0.5
+# `current_tokens` es un conteo real y `messages` se estima: su diferencia mezcla contexto fijo (prompt de sistema,
+# esquemas de herramientas) y error proporcional del estimador, y con un solo par no se separan. Cada petición deja un
+# par (estimado de sus mensajes sin el sistema, conteo real); con dos de tamaños distintos, real = fijo + razón ×
+# estimado. Sin ellos la diferencia se carga entera como fija: la cola puede quedar corta, pero lo retenido no pasa del
+# objetivo (repartirla a medias retenía 68,543 de 65,536 con 15,000 fijos: revisión de Codex del 2026-12-01, C3).
+_PARES = 256                # las peticiones desde la última compactación, de todos los tamaños
+_SEPARACION_MINIMA = 4096   # estimados que tienen que separar las peticiones para medir la razón
+_RAZON = (0.5, 2.0)         # una razón fuera de esto no mide el estimador, y no se usa
+
+
+def calibrar(pares):
+    """(fijo, razón) de los pares (estimado, real), o None. La razón sale de una recta por mínimos cuadrados y el fijo
+    es el mayor residuo, para que ningún par observado quede por encima de lo que se predice."""
+    if len(pares) < 2 or max(e for e, _ in pares) - min(e for e, _ in pares) < _SEPARACION_MINIMA:
+        return None
+    media_e, media_r = sum(e for e, _ in pares) / len(pares), sum(r for _, r in pares) / len(pares)
+    razon = (sum((e - media_e) * (r - media_r) for e, r in pares) / sum((e - media_e) ** 2 for e, _ in pares))
+    if not _RAZON[0] <= razon <= _RAZON[1]:
+        return None
+    return max(0, max(r - razon * e for e, r in pares)), razon
 
 
 class Compactacion(ContextCompressor):
@@ -27,6 +43,7 @@ class Compactacion(ContextCompressor):
         ajuste = config["compression"]
         if type(self.objetivo) is not int or not 0 < self.objetivo < modelo["context_length"]:
             raise ValueError("context.retained_tokens debe estar entre 1 y el tamaño del contexto")
+        self._pares, self._pendiente = deque(maxlen=_PARES), None
         super().__init__(
             model=modelo["default"], provider=modelo["provider"],
             config_context_length=modelo["context_length"],
@@ -36,6 +53,25 @@ class Compactacion(ContextCompressor):
             min_tail_user_messages=ajuste["min_tail_user_messages"],
             abort_on_summary_failure=ajuste.get("abort_on_summary_failure", False),
         )
+
+    def update_model(self, model, *args, **kwargs):
+        antes = (getattr(self, "model", None), getattr(self, "provider", None))
+        super().update_model(model, *args, **kwargs)
+        if (self.model, self.provider) != antes:   # otro tokenizador: la razón medida ya no vale
+            self._pares.clear()
+
+    def select_context(self, request_messages, **kwargs):
+        """Sólo observa la petición (devuelve None): apunta su estimado sin el sistema, que cuenta como fijo."""
+        filas = [m for m in request_messages if m.get("role") != "system"]
+        self._pendiente = estimate_messages_tokens_rough(filas, charge_stale_thinking=self._stale_thinking_on_wire())
+        return None
+
+    def update_from_response(self, usage):
+        super().update_from_response(usage)
+        estimado, self._pendiente = self._pendiente, None
+        real = (usage or {}).get("prompt_tokens") or 0
+        if estimado and real > 0:
+            self._pares.append((estimado, real))
 
     @ContextCompressor.tail_token_budget.getter
     def tail_token_budget(self):
@@ -60,9 +96,12 @@ class Compactacion(ContextCompressor):
         """Ajusta la cola al objetivo total y deja que Hermes preserve las entradas indivisibles."""
         cobra_razonamiento = self._stale_thinking_on_wire()
         antes = estimate_messages_tokens_rough(messages, charge_stale_thinking=cobra_razonamiento)
-        diferencia = max(0, (current_tokens or 0) - antes)
-        externos = round(diferencia * _FRACCION_FIJA)  # P. ej. esquemas de herramientas fuera de messages.
-        escala = 1 + (diferencia - externos) / max(1, antes)  # Real por estimado de lo que sí está en messages.
+        medida = calibrar(self._pares)
+        if medida:
+            # Si el conteo de ahora pide más fijo que lo medido (otras herramientas), manda el de ahora.
+            externos, escala = max(medida[0], round((current_tokens or 0) - medida[1] * antes)), medida[1]
+        else:
+            externos, escala = max(0, (current_tokens or 0) - antes), 1
         fin_cabecera = self._align_boundary_forward(messages, self._protect_head_size(messages))
         cabecera = estimate_messages_tokens_rough(messages[:fin_cabecera])
         # El tope de generación lo cuenta el proveedor y la retención la estima Hermes.
@@ -76,6 +115,7 @@ class Compactacion(ContextCompressor):
         finally:
             _cola.reset(estado)
         if self.compression_count > anteriores:
+            self._pares.clear()   # la próxima petición tiene otra forma: se vuelve a medir
             retenidos = externos + round(escala * estimate_messages_tokens_rough(
                 resultado, charge_stale_thinking=cobra_razonamiento))
             if retenidos > self.objetivo:
