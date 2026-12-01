@@ -94,24 +94,80 @@ def test_entrada_activa_indivisible_se_conserva_y_se_informa_exceso(hermes, capl
     assert "por encima del objetivo de 65536" in caplog.text
 
 
-def test_un_tokenizador_mas_denso_no_se_carga_como_contexto_fijo(hermes, caplog):
-    """Con razón real/estimado de 1.10 y sin contexto fijo, la resta ingenua leía 23k de «externos» y recortaba la cola
-    (en un diálogo de mensajes más pequeños, hasta el mínimo de 10 con un aviso falso de 85,021) cuando lo retenido
-    real quedaba muy por debajo del objetivo; aquí 45,6k de 65,5k. Sin separar fijo de error, se reparte a medias."""
+def _aviso(texto):
+    """El número que informa la última línea «Compactación:» del registro."""
+    fila = [f for f in texto.splitlines() if "Compactación:" in f][-1]
+    return int(fila.split("Compactación: ")[1].split()[0])
+
+
+def _compactar(hermes, caplog, mensajes, total, calibrar=()):
     import logging
     from agent.context_compressor import SUMMARY_PREFIX
-    from agent.model_metadata import estimate_messages_tokens_rough as estimar
     from plugins.context_engine import load_context_engine
 
-    razon = 1.10
     motor = load_context_engine(hermes["context"]["engine"])
-    mensajes = dialogo(estimar)
-    total = round(razon * estimar(mensajes))
-    assert 225000 * razon <= total <= 260000      # un diálogo de unos 230k tokens estimados, 250k reales
+    for peticion, real in calibrar:   # lo que Hermes hace en cada llamada: select_context y luego el uso real
+        assert motor.select_context(peticion) is None
+        motor.update_from_response({"prompt_tokens": real, "completion_tokens": 0, "total_tokens": real})
     resumen = SUMMARY_PREFIX + "\n" + ("Resumen de prueba con detalles previos. " * 1150)
     with caplog.at_level(logging.INFO), patch.object(motor, "_generate_summary", return_value=resumen):
-        resultado = motor.compress(mensajes, current_tokens=total, force=True)
+        return motor.compress(mensajes, current_tokens=total, force=True)
+
+
+def test_un_contexto_fijo_no_se_cuela_por_encima_del_objetivo(hermes, caplog):
+    """Revisión de Codex del 2026-12-01, C3: con 15,000 tokens fijos (esquemas de herramientas) y sin más datos,
+    repartir la diferencia a medias retenía 68,543 e informaba 62,782. Sin calibración se carga entera como fija."""
+    from agent.model_metadata import estimate_messages_tokens_rough as estimar
+
+    mensajes, externos = dialogo(estimar), 15000
+    total = estimar(mensajes) + externos
+    resultado = _compactar(hermes, caplog, mensajes, total)
+    retenidos = externos + estimar(resultado)
+    assert any(mensajes[-1]["content"] in m["content"] for m in resultado)
+    assert 55000 <= retenidos <= 65536
+    assert _aviso(caplog.text) >= retenidos     # lo que informa nunca queda por debajo de lo retenido
+
+
+def _calibracion(mensajes, estimar, real):
+    """Dos peticiones anteriores del mismo diálogo, de tamaños distintos, con su conteo real."""
+    sistema = [m for m in mensajes if m["role"] == "system"]
+    resto = [m for m in mensajes if m["role"] != "system"]
+    return [(sistema + resto[:n], real(estimar(resto[:n]))) for n in (len(resto) // 3, 2 * len(resto) // 3)]
+
+
+def test_calibrado_un_tokenizador_mas_denso_no_se_carga_como_fijo(hermes, caplog):
+    """Revisión de Claude del 2026-11-28: con razón real/estimado de 1.10 y sin contexto fijo, cargar toda la diferencia
+    como fija recortaba la cola muy por debajo del objetivo. Con dos peticiones previas medidas, el motor separa la
+    razón del contexto fijo y llena el objetivo."""
+    from agent.model_metadata import estimate_messages_tokens_rough as estimar
+
+    razon = 1.10
+    mensajes = dialogo(estimar)
+    total = round(razon * estimar(mensajes))
+    assert 225000 * razon <= total <= 260000
+    resultado = _compactar(hermes, caplog, mensajes, total, _calibracion(mensajes, estimar, lambda e: round(razon * e)))
     retenidos = razon * estimar(resultado)
-    assert 50000 <= retenidos <= 65536
+    assert 55000 <= retenidos <= 65536
     assert "por encima del objetivo" not in caplog.text
-    assert "retenidos estimados, objetivo 65536" in caplog.text
+    assert _aviso(caplog.text) >= retenidos - 1
+
+
+def test_calibrado_el_contexto_fijo_sigue_siendo_fijo(hermes, caplog):
+    from agent.model_metadata import estimate_messages_tokens_rough as estimar
+
+    mensajes, externos = dialogo(estimar), 15000
+    total = estimar(mensajes) + externos
+    resultado = _compactar(hermes, caplog, mensajes, total, _calibracion(mensajes, estimar, lambda e: e + externos))
+    retenidos = externos + estimar(resultado)
+    assert 55000 <= retenidos <= 65536
+    assert _aviso(caplog.text) >= retenidos
+
+
+def test_sin_calibrar_un_tokenizador_mas_denso_no_pasa_del_objetivo(hermes, caplog):
+    """Sin datos para separarlos, la diferencia se trata como fija: la cola puede quedar corta, nunca larga."""
+    from agent.model_metadata import estimate_messages_tokens_rough as estimar
+
+    razon = 1.10
+    mensajes = dialogo(estimar)
+    resultado = _compactar(hermes, caplog, mensajes, round(razon * estimar(mensajes)))
+    assert razon * estimar(resultado) <= 65536

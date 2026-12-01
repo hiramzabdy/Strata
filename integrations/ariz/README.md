@@ -83,7 +83,10 @@ mida la que sirve. La 0.2.20-cuda13 (`sha256:ca619664…`), la medida abajo, sig
 El perfil personal usa el motor de contexto `ariz-compactacion`. Se instala enlazando la carpeta
 [`hermes-compactacion`](hermes-compactacion) en el directorio de plugins del perfil. En la configuración de Hermes,
 `context.engine` lo activa y `context.retained_tokens: 65536` fija el objetivo total. Hermes sigue disparando la
-compactación a 229,376 tokens, reservando espacio para el resumen, la cabecera y los esquemas fuera del diálogo. El
+compactación a 229,376 tokens, reservando espacio para el resumen, la cabecera y los esquemas fuera del diálogo.
+Para separar lo fijo (sistema y esquemas) del error del estimador, el motor empareja el estimado de cada petición con
+el conteo real que devuelve Strata; con dos peticiones de tamaños distintos ajusta real = fijo + razón × estimado. Sin
+esa medida, toda la diferencia cuenta como fija: la cola puede quedar corta, pero no pasa del objetivo. El
 registro muestra la estimación posterior y avisa si las entradas protegidas hacen que supere el objetivo. Para
 volver al motor de fábrica, usa `context.engine: compressor`.
 

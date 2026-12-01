@@ -376,12 +376,8 @@ comprobar() {
 case "${1:-}" in
   elegir)
     [[ $# == 2 && $2 =~ ^[A-Z0-9_]+(\.[a-z0-9-]+)?$ ]] || { echo "uso: $0 elegir <VARIANTE>" >&2; exit 2; }
-    # Un cerrojo serializa `elegir` entero (escribir, despertar y, si falla, deshacer): sin él, la vuelta atrás de un
-    # despertar fallido pisaba la elección de otro `elegir` ya confirmada (revisión de Codex del 2026-11-28, C1). Se
-    # suelta al salir el proceso; el despertar hijo no lo hereda (9>&-). La espera cubre una carga entera.
-    mkdir -p -- "$(dirname -- "$ELEGIDO")"
-    exec 9>>"$ELEGIDO.lock"
-    flock -w "$((CARGA_S + 60))" 9 || { echo "Otro 'elegir' no terminó a tiempo: no se cambia el elegido." >&2; exit 1; }
+    # Primero se valida, que sólo lee: una selección rechazada no crea ni el cerrojo ni la carpeta del estado
+    # (revisión de Codex del 2026-12-01, C4).
     FAMILIA=qwen
     variante_de_carga "$2"
     MODELO=$HOME/$MODELOS_BASE/$(carpeta_esperada)
@@ -391,8 +387,13 @@ case "${1:-}" in
     pack=$DATOS/Strata-data/packs/${CUANT,,}
     [[ -s $pack/dense.bin && -s $pack/experts.bin && -s $pack/index.txt ]] || {
       echo "El pack de $VARIANTE está incompleto en $pack" >&2; exit 2; }
-    # Se guarda el vivo anterior, o su ausencia: si el despertar falla, la elección vuelve a como estaba.
+    # Un cerrojo serializa `elegir` desde aquí (escribir, despertar y, si falla, deshacer): sin él, la vuelta atrás de
+    # un despertar fallido pisaba la elección de otro `elegir` ya confirmada (revisión de Codex del 2026-11-28, C1). Se
+    # suelta al salir el proceso; el despertar hijo no lo hereda (9>&-). La espera cubre una carga entera.
     mkdir -p -- "$(dirname -- "$ELEGIDO")"
+    exec 9>>"$ELEGIDO.lock"
+    flock -w "$((CARGA_S + 60))" 9 || { echo "Otro 'elegir' no terminó a tiempo: no se cambia el elegido." >&2; exit 1; }
+    # Se guarda el vivo anterior, o su ausencia: si el despertar falla, la elección vuelve a como estaba.
     previo=""; [[ ! -f $ELEGIDO ]] || { previo=$(mktemp "$ELEGIDO.previo.XXXXXX"); cp -p -- "$ELEGIDO" "$previo"; }
     # Una sustitución atómica permite que motor y otros clientes lean cualquiera de las dos selecciones completas.
     python3 - "$ELEGIDO" "$VARIANTE" "$MODELO" <<'PY' || { [[ -z $previo ]] || rm -f -- "$previo"; exit 1; }
