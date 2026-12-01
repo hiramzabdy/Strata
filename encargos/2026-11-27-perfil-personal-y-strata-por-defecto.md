@@ -9,7 +9,7 @@ ejecutor: claude
 modelo: claude-opus-5-5
 coordinador: claude-opus-5-5
 hilo: hermes-en-ariz
-turno: operador
+turno: nadie
 turno_desde: 2026-12-01
 revision: revisado
 esfuerzo: alto
@@ -178,7 +178,7 @@ evidencia_verificacion:
   codigo: 0
 - comando: python3 -B -m unittest discover -s "$ARIZ_RAIZ/ariz-core/tests" -p test_hermes.py
   codigo: 0
-entrega:
+entrega: &id001
   en: '2026-12-01T21:11:28+00:00'
   por: claude
   sesion: claude-2026-11-30-f5f64dc5
@@ -195,6 +195,26 @@ entrega:
       head: 8722cf4ac06762566fd5d1f00b6ab0a949bcb304
       modificado: true
       declarado: true
+cierre:
+  en: '2026-12-01T21:36:33+00:00'
+  por: codex
+  sesion: codex-2026-12-01-75ea2363
+  sesion_harness: 01a23382-cdd7-7481-a3b2-e61d75ea2363
+  repositorios:
+    celulas/strata:
+      head: 90927f615bacd91730329316e074bb2455c252f0
+      modificado: false
+  modelo: gpt-6.2-sol
+  entrega_revisada: *id001
+evidencia_revision:
+- comando: python3 -m pytest -q integrations/ariz/test_strata_sh.py
+  codigo: 0
+- comando: bash integrations/ariz/strata.sh elegido
+  codigo: 0
+- comando: python3 -B -m pytest -q integrations/ariz/test_hermes_compactacion.py
+  codigo: 0
+- comando: python3 -B -m unittest discover -s "$ARIZ_RAIZ/ariz-core/tests" -p test_hermes.py
+  codigo: 0
 ---
 
 # Hermes personal de fábrica y Strata con un modelo elegido cambiable
