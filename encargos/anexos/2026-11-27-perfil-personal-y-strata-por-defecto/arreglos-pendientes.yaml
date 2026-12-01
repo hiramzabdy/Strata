@@ -1,0 +1,23 @@
+revision: revision-codex-2026-12-01.yaml
+plazo: '2026-12-08'
+hallazgos:
+- id: C3
+  severidad: MEDIA
+  titulo: La compactación subestima lo retenido cuando la diferencia de conteo es
+    fija
+  donde: integrations/ariz/hermes-compactacion/__init__.py:64
+  evidencia: Con 15,000 tokens fijos de prueba, el total inicial es 245,905. El caso
+    de referencia retiene 62,512 tokens en 10 filas. El plugin entregado retiene 68,543
+    en 12 filas e informa 62,782, por debajo del umbral de aviso. La petición más
+    reciente permanece en ambos casos. Los 15,000 tokens son un coste fijo sintético.
+  reproducido: true
+  criterio: 6
+- id: C4
+  severidad: BAJA
+  titulo: Una selección inválida crea el cerrojo vacío
+  donde: integrations/ariz/strata.sh:382
+  evidencia: Con una casa temporal sin estado vivo, elegir IQ2_XS devuelve código
+    2 por carpeta faltante y conserva el elegido de fábrica de la prueba. Aparece
+    elegido.yaml.lock vacío; el YAML vivo sigue ausente.
+  reproducido: true
+  criterio: 1

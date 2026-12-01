@@ -1,0 +1,161 @@
+ficha: encargo:strata/2026-11-27-perfil-personal-y-strata-por-defecto
+commit: 8722cf4ac06762566fd5d1f00b6ab0a949bcb304
+base: dbbb4e4867e50d65474f20df35f163064ec85b13
+nucleo: cc9c43fc14a4d426649cdaf3555bffeb6a83093a
+revisor:
+  modelo: gpt-6.2-sol
+  esfuerzo: alto
+empezado: '2026-12-01T21:30:03Z'
+terminado: '2026-12-01T21:35:55Z'
+recibo_verificacion: El directorio local de recibos de verificación no existe. Se ejecutaron las cuatro órdenes selladas.
+entorno: Worktree desprendido de Strata, ARIZ_RAIZ con el árbol exacto del núcleo, HOME temporal, systemctl simulado
+  y fuente instalada de Hermes Agent a428f5344f777ccafe389c79d5b09384abef1437. Las tres pruebas del plugin usaron un
+  perfil temporal y un resumen simulado.
+verificacion:
+- comando: python3 -m pytest -q integrations/ariz/test_strata_sh.py
+  codigo: 0
+  salida: |
+    s...............................s....                                    [100%]
+    35 passed, 2 skipped in 31.22s
+- comando: bash integrations/ariz/strata.sh elegido
+  codigo: 0
+  salida: |
+    IQ3_S /tmp/ariz-strata-review-20261201.V6Mbfa/home/.local/share/ariz/modelos/qwen3.8-flash-next-gsq-rco-iq3_s
+- comando: python3 -B -m pytest -q integrations/ariz/test_hermes_compactacion.py
+  codigo: 0
+  salida: |
+    ...                                                                      [100%]
+    3 passed in 0.85s
+- comando: python3 -B -m unittest discover -s "$ARIZ_RAIZ/ariz-core/tests" -p test_hermes.py
+  codigo: 0
+  salida: |
+    ........./usr/lib/python3/dist-packages/yaml/scanner.py:286: ResourceWarning: unclosed <socket.socket fd=4, family=2, type=1, proto=0, laddr=('127.0.0.1', 41843)>
+      for level in list(self.possible_simple_keys):
+    ResourceWarning: Enable tracemalloc to get the object allocation traceback
+    /usr/lib/python3/dist-packages/yaml/scanner.py:286: ResourceWarning: unclosed <socket.socket fd=3, family=2, type=1, proto=0, laddr=('127.0.0.1', 39911)>
+      for level in list(self.possible_simple_keys):
+    ResourceWarning: Enable tracemalloc to get the object allocation traceback
+    /usr/lib/python3.12/traceback.py:241: ResourceWarning: unclosed <socket.socket fd=6, family=1, type=1, proto=0, raddr=/tmp/hermes-fnwg1rmh/puente/p.sock>
+      tb.tb_frame.clear()
+    ResourceWarning: Enable tracemalloc to get the object allocation traceback
+    ................./usr/lib/python3.12/traceback.py:241: ResourceWarning: unclosed <socket.socket fd=22, family=1, type=1, proto=0, raddr=/tmp/hermes-a5aabmip/puente/p.sock>
+      tb.tb_frame.clear()
+    ResourceWarning: Enable tracemalloc to get the object allocation traceback
+    ......
+    ----------------------------------------------------------------------
+    Ran 32 tests in 21.456s
+
+    OK
+veredicto: pasa
+alcance: Se revisó el diff completo. El resello asigna a Strata un valor por defecto de 32,768 tokens y a Hermes el
+  máximo.
+hallazgos:
+- id: C3
+  severidad: MEDIA
+  titulo: La compactación subestima lo retenido cuando la diferencia de conteo es fija
+  donde: integrations/ariz/hermes-compactacion/__init__.py:64
+  evidencia: Con 15,000 tokens fijos de prueba, el total inicial es 245,905. El caso de referencia retiene 62,512 tokens
+    en 10 filas. El plugin entregado retiene 68,543 en 12 filas e informa 62,782, por debajo del umbral de aviso. La
+    petición más reciente permanece en ambos casos. Los 15,000 tokens son un coste fijo sintético.
+  comando: |
+    for variante in base entrega
+    do
+      VARIANTE_PRUEBA="$variante" PYTHONPATH="integrations/ariz:$PYTHONPATH" python3 -B - <<'PY'
+    import io
+    import logging
+    import os
+    import subprocess
+    import tempfile
+    from pathlib import Path
+    from unittest.mock import patch
+    import pytest
+    from test_hermes_compactacion import hermes, dialogo
+
+    buffer = io.StringIO()
+    logging.basicConfig(level=logging.INFO, stream=buffer, format='%(message)s')
+    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as env:
+        profile = Path(tmp)
+        cfg = hermes.__wrapped__(profile, env)
+        base = os.environ['VARIANTE_PRUEBA'] == 'base'
+        if base:
+            enlace = profile / 'plugins/ariz-compactacion'
+            enlace.unlink()
+            enlace.mkdir()
+            ref = 'd6143d520a3fa568008e4a59c0548a688550d452:integrations/ariz/hermes-compactacion/__init__.py'
+            (enlace / '__init__.py').write_bytes(subprocess.check_output(['git', 'show', ref]))
+        from agent.context_compressor import SUMMARY_PREFIX
+        from agent.model_metadata import estimate_messages_tokens_rough as estimar
+        from plugins.context_engine import load_context_engine
+        motor = load_context_engine(cfg['context']['engine'])
+        mensajes = dialogo(estimar)
+        externo = 15000
+        antes = estimar(mensajes) + externo
+        assert motor.should_compress(antes) and antes < 262144
+        resumen = SUMMARY_PREFIX + '\n' + ('Resumen de prueba con detalles previos. ' * 1150)
+        with patch.object(motor, '_generate_summary', return_value=resumen):
+            resultado = motor.compress(mensajes, current_tokens=antes, force=True)
+        assert any(mensajes[-1]['content'] in f['content'] for f in resultado)
+        total = externo + estimar(resultado)
+        aviso = [fila for fila in buffer.getvalue().splitlines() if fila.startswith('Compactación:')][-1]
+        print(os.environ['VARIANTE_PRUEBA'], antes, total, len(resultado), aviso)
+        assert (total > 65536) is not base
+    PY
+    done
+  reproducido: true
+  criterio: 6
+- id: C4
+  severidad: BAJA
+  titulo: Una selección inválida crea el cerrojo vacío
+  donde: integrations/ariz/strata.sh:382
+  evidencia: Con una casa temporal sin estado vivo, elegir IQ2_XS devuelve código 2 por carpeta faltante y conserva
+    el elegido de fábrica de la prueba. Aparece elegido.yaml.lock vacío; el YAML vivo sigue ausente.
+  comando: |
+    PYTHONPATH="integrations/ariz:$PYTHONPATH" python3 -B - <<'PY'
+    from test_strata_sh import ModeloElegido
+
+    prueba = ModeloElegido()
+    prueba.setUp()
+    try:
+        result = prueba.ejecutar('elegir', 'IQ2_XS')
+        lock = prueba.elegido.with_suffix('.yaml.lock')
+        assert result.returncode == 2 and not prueba.elegido.exists()
+        assert lock.is_file() and lock.stat().st_size == 0
+        assert prueba.ejecutar('elegido').stdout.split()[0] == 'Q2_0'
+    finally:
+        prueba.doCleanups()
+    PY
+  reproducido: true
+  criterio: 1
+revision_anterior:
+  fichero: revision-codex-2026-11-28-2eea1de09.yaml
+  C1: Corregido. La prueba test_dos_elegir_cruzados_no_se_pisan_si_el_primero_falla_al_despertar pasa en la primera
+    orden. El primer cliente devuelve 1, el segundo devuelve 0 y queda la selección confirmada por el segundo.
+  C2: Comportamiento autorizado por el resello. Service.with_shared, llamado directamente con un servicio simulado,
+    devuelve 32768 con el campo omitido y conserva 40000 en max_tokens o max_completion_tokens explícitos.
+  C3: Se reprodujo con la muestra anterior. Véase C3.
+  C4: Se reprodujo con el mismo perfil sintético. Véase C4.
+  otras_correcciones: Pasaron la lectura de la selección de fábrica y viva, las validaciones de carpeta y pack, las
+    variables de prueba puntual, el rollback y la prueba de contexto y salida con servidor simulado. Las dos pruebas
+    de la guarda local del núcleo y test_encargo_hermes.py pasaron por separado. El docstring de Hermes vuelve a describir
+    la jaula.
+fuera_de_alcance:
+- donde: integrations/ariz/strata.sh:80
+  origen: ea3824cdd, presente en ariz 78fe07ddb antes de traer la entrega
+  observado: Con Docker simulado, fallan stop y rm de un contenedor marcado activo. parar libera el cerrojo y devuelve
+    0. Un segundo proceso toma el cerrojo temporal.
+  atribucion: La rutina coincide con la de ariz 78fe07ddb. El caso no depende de elegir ni del plugin.
+- donde: ariz-core/scripts/hermes.py:417
+  origen: El cerrojo de Hermes ya está en 522b79c6; el del lanzador, en ariz 78fe07ddb.
+  observado: El análisis estático muestra que la puerta del perfil ariz toma el mismo flock antes de usar el socket
+    que despierta a Strata, cuyo arranque espera ese flock. La ficha excluye esa puerta y el perfil personal conecta
+    directamente al socket.
+verificacion_instalada:
+  estatica: La coordinación verificó los valores del perfil instalado y el enrutamiento local con salidas enmascaradas.
+    El enlace del plugin instalado apunta a una versión con contenido distinto del commit revisado.
+  servicio: No se pudo medir. El entorno de revisión no tiene bus de systemd de usuario. Se usaron simulaciones para
+    comprobar n_ctx 262144 y el valor por defecto de 32768.
+sin_medir:
+- La carga de la imagen fijada, el n_ctx real, el ID del modelo que atiende el servicio y el cerrojo en systemd.
+- La retención en conversaciones reales y el plugin instalado.
+- La prueba con los contratos de Pixel. Falta el checkout de la dependencia en la ruta que consulta la prueba.
+pixel: []
