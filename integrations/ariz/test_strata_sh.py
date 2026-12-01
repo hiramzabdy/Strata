@@ -27,6 +27,26 @@ DIGEST = "ghcr.io/niko1221/strata@sha256:547f07819a53675a7b04f11a9440ad96d75a321
 NUCLEO_UNIDAD = Path.home() / "Ariz/ariz-core/systemd/ariz-strata.service"
 DATOS_BASE = str(Path.home() / ".local/share/ariz/strata-datos")
 MODELO = str(Path.home() / ".local/share/ariz/modelos/qwen3.8-flash-next-gsq-rco-q2_0")
+ELEGIDO = dict(l.split(": ", 1) for l in (AQUI / "elegido.yaml").read_text().splitlines()
+               if l.strip() and not l.startswith("#"))
+TABLA_Q8 = "Qwen3.8-Flash-Next-engram-Q8_0.gguf_file"
+FABRICA_IQ3_S = ("vram-reserve-mib=1152 kv=int8 kv-resident=32768 kv-grow=off STRATA_RESIDENT_HEADROOM_GIB=2"
+                 " STRATA_SSD_GBPS=1.8")
+# Un $0 al lado de un elegido.yaml que declara Q2_0: las pruebas de lo propio de Q2_0 no dependen del elegido real.
+_CASA_Q2_0 = tempfile.TemporaryDirectory()
+Q2_0_SCRIPT = str(Path(_CASA_Q2_0.name) / SCRIPT.name)
+(Path(_CASA_Q2_0.name) / "elegido.yaml").write_text(
+    "variante: Q2_0\ncarpeta: .local/share/ariz/modelos/qwen3.8-flash-next-gsq-rco-q2_0\n")
+
+
+def marca(variante: str) -> str:
+    """Q2_0 conserva la marca `.preparado`; las demás llevan su variante."""
+    return DATOS_BASE + ("/.preparado" if variante == "Q2_0" else "/.preparado-" + variante)
+
+
+def sin_aviso_de_tabla(stderr: str) -> str:
+    """El aviso de la tabla de IQ3_S depende de la máquina: se quita para comparar el resto."""
+    return "".join(l for l in stderr.splitlines(True) if not l.startswith(f"aviso: falta {TABLA_Q8}"))
 
 
 def setUpModule():
@@ -84,13 +104,14 @@ class ElEncierroSeConserva(unittest.TestCase):
         self.assertEqual(variable("IMAGEN"), DIGEST)
         comun = opciones_comunes()
         for opcion in ('--cap-drop ALL', '--security-opt no-new-privileges', '--pids-limit 4096',
-                       '--memory "$MEMORIA" --memory-swap "$MEMORIA"', '-v "$MODELO":/models:ro',
+                       '--memory "$MEMORIA" --memory-swap "$MEMORIA" --cgroup-parent ariz-inferencia.slice', '-v "$MODELO":/models:ro',
                        '-v "$DATOS":/data', '-e STRATA_SET="$SET"'):
             self.assertIn(opcion, comun)
-        self.assertIn("SET=${STRATA_SET:-vram-reserve-mib=$RESERVA_MIB}", SCRIPT.read_text())
+        self.assertIn('SET_DE_FABRICA="vram-reserve-mib=$RESERVA_MIB"', SCRIPT.read_text())
+        self.assertIn("SET=${STRATA_SET:-$SET_DE_FABRICA}", SCRIPT.read_text())
         self.assertNotIn("-p ", comun)       # ningún puerto del contenedor se publica
         self.assertNotIn("$HOME:", comun)       # la carpeta personal no se monta
-        self.assertEqual(variable("MEMORIA"), "46g")   # 62 GB de la PC menos los 16 del sistema
+        self.assertEqual(variable("MEMORIA"), "55g")   # el techo de la caja de inferencia de ariz-core
         # Para que queden 768 MiB de gráfica libres de verdad hay que pedir más (medido el 2026-11-14).
         self.assertGreater(int(variable("RESERVA_MIB")), 768)
 
@@ -105,13 +126,16 @@ class ElEncierroSeConserva(unittest.TestCase):
         self.assertIn("tiene salida a internet", t)
         self.assertIn("install -m 600", motor)   # la copia de la llave para Pixel
 
-    def test_sin_variables_sirve_q2_0_con_su_marca_de_siempre(self):
-        """El modelo se puede cambiar para probar otro (STRATA_MODEL), pero por defecto es Q2_0 y su marca,
-        `.preparado`; la de otro modelo es `.preparado-<modelo>` (2026-11-14, prueba de IQ3_XXS)."""
+    def test_sin_variables_sirve_el_elegido_y_q2_0_conserva_su_marca(self):
+        """El modelo se puede cambiar para probar otro (STRATA_MODEL), pero por defecto es el de elegido.yaml. Q2_0
+        conserva su marca, `.preparado`; la de otro modelo es `.preparado-<modelo>`."""
         t = SCRIPT.read_text()
         cabeza = t[:t.index("comun=(")] + 'echo "$VARIANTE $PREPARADO"\n'
         entorno = {k: v for k, v in os.environ.items() if k not in ("STRATA_MODEL", "MODELO_DIR")}
         p = subprocess.run(["bash", "-c", cabeza, str(SCRIPT)], capture_output=True, text=True, env=entorno, check=True)
+        self.assertEqual(p.stdout.split(), [ELEGIDO["variante"], marca(ELEGIDO["variante"])])
+        p = subprocess.run(["bash", "-c", cabeza, str(SCRIPT)], capture_output=True, text=True, check=True,
+                           env={**entorno, "STRATA_MODEL": "Q2_0"})
         self.assertEqual(p.stdout.split(), ["Q2_0", DATOS_BASE + "/.preparado"])
         p = subprocess.run(["bash", "-c", cabeza, str(SCRIPT)], capture_output=True, text=True, check=True,
                            env={**entorno, "STRATA_MODEL": "IQ3_XXS"})
@@ -120,18 +144,19 @@ class ElEncierroSeConserva(unittest.TestCase):
         self.assertNotIn("MODEL=Q2_0", opciones_comunes())
 
     def test_tope_imagen_y_familia_solo_los_permitidos(self):
-        """Para medir: 52g sólo como excepción, otra imagen sólo de Niko1221/Strata por digest, y la familia; sin
+        """Para medir: menos memoria, nunca más de los 55g de la caja, otra imagen sólo de Niko1221/Strata por digest, y la familia; sin
         variables, lo de siempre."""
         t = SCRIPT.read_text()
         cabeza = t[:t.index("comun=(")] + 'echo "$MEMORIA $IMAGEN $FAMILIA"\n'
         limpio = {k: v for k, v in os.environ.items() if not k.startswith("STRATA_")}
         p = subprocess.run(["bash", "-c", cabeza, str(SCRIPT)], capture_output=True, text=True, env=limpio, check=True)
-        self.assertEqual(p.stdout.split(), ["46g", DIGEST, "qwen"])
+        self.assertEqual(p.stdout.split(), ["55g", DIGEST, "qwen"])
         otra = "ghcr.io/niko1221/strata@sha256:" + "a" * 64
         p = subprocess.run(["bash", "-c", cabeza, str(SCRIPT)], capture_output=True, text=True, check=True,
                            env={**limpio, "STRATA_MEMORIA": "52g", "STRATA_IMAGEN": otra, "STRATA_FAMILIA": "coder"})
         self.assertEqual(p.stdout.split(), ["52g", otra, "coder"])
-        for var, valor in (("STRATA_MEMORIA", "60g"), ("STRATA_IMAGEN", "ghcr.io/otro/strata:latest"),
+        for var, valor in (("STRATA_MEMORIA", "60g"), ("STRATA_MEMORIA", "56g"), ("STRATA_MEMORIA", "4g"),
+                           ("STRATA_MEMORIA", "55G"), ("STRATA_MEMORIA", "55g; rm"), ("STRATA_IMAGEN", "ghcr.io/otro/strata:latest"),
                            ("STRATA_FAMILIA", "x; rm")):
             p = subprocess.run(["bash", "-c", cabeza, str(SCRIPT)], capture_output=True, text=True, env={**limpio, var: valor})
             self.assertEqual(p.returncode, 2, var)
@@ -148,7 +173,7 @@ class ElEncierroSeConserva(unittest.TestCase):
         base = DATOS_BASE
 
         def correr(env, orden='echo "$CUANT|$DATOS|$PREPARADO|$PREPARADO_PROPIO|$(carpeta_esperada)"'):
-            return subprocess.run(["bash", "-c", inicio + funciones + orden, str(SCRIPT)], capture_output=True, text=True,
+            return subprocess.run(["bash", "-c", inicio + funciones + orden, Q2_0_SCRIPT], capture_output=True, text=True,
                                   env={**limpio, **env})
 
         self.assertEqual(correr({}).stdout.strip().split("|"),
@@ -183,16 +208,16 @@ class ElEncierroSeConserva(unittest.TestCase):
         self.assertIn("modelo_casa", t[t.index("comprobar() {"):t.index("}", t.index("comprobar() {"))])
 
     def test_sin_variables_el_elegido_y_las_de_una_prueba_se_avisan(self):
-        """Sólo queda Q2_0 en disco (2026-11-23): las variantes se elegían con variables del gestor de systemd que nadie
-        veía desde fuera (/v1/models daba el mismo nombre). Sin variables, el elegido y sin avisos; con las de una
-        prueba puntual, mandan en esa carga (elegido.yaml, 2026-11-27) y se avisa de cada una."""
+        """Las variables del gestor de systemd cambiaban el modelo sin que se viera desde fuera (/v1/models da el
+        mismo nombre). Sin variables, el elegido y sin avisos; con las de una prueba puntual, mandan en esa carga y se
+        avisa de cada una."""
         t = SCRIPT.read_text()
         cabeza = t[:t.index("comun=(")] + 'echo "$MODELO|$DATOS|$PREPARADO|$MEMORIA|$IMAGEN"\n'
         limpio = {k: v for k, v in os.environ.items() if not k.startswith("STRATA_") and k != "MODELO_DIR"}
-        esperado = [MODELO, DATOS_BASE, DATOS_BASE + "/.preparado", "46g", DIGEST]
+        esperado = [str(Path.home() / ELEGIDO["carpeta"]), DATOS_BASE, marca(ELEGIDO["variante"]), "55g", DIGEST]
         p = subprocess.run(["bash", "-c", cabeza, str(SCRIPT)], capture_output=True, text=True, env=limpio, check=True)
         self.assertEqual(p.stdout.strip().split("|"), esperado)
-        self.assertEqual(p.stderr, "")
+        self.assertEqual(sin_aviso_de_tabla(p.stderr), "")
         viejas = {"STRATA_MODEL": "Q2_0.abliterated-sc117", "MODELO_DIR": "/x/sc117", "STRATA_FAMILIA": "coder",
                   "STRATA_MEMORIA": "52g"}
         p = subprocess.run(["bash", "-c", cabeza, str(SCRIPT)], capture_output=True, text=True,
@@ -405,8 +430,8 @@ class ModeloElegido(unittest.TestCase):
 
 
 class ElBorrador(unittest.TestCase):
-    """El borrador MTP (2026-11-17, README.md): por defecto off, sólo mtp u off; se escribe en el preset
-    antes de cargar y la capa entra a mano, sin red, con importar-mtp."""
+    """El borrador (README.md): por defecto off, y auto en IQ3_S; sólo mtp, off o auto; se escribe en el preset
+    antes de cargar y la capa MTP entra a mano, sin red, con importar-mtp."""
 
     def cabeza(self, **env):
         t = SCRIPT.read_text()
@@ -414,17 +439,21 @@ class ElBorrador(unittest.TestCase):
         return subprocess.run(["bash", "-c", t[:t.index("comun=(")] + 'echo "$BORRADOR"\n', str(SCRIPT)], capture_output=True,
                               text=True, env={**limpio, **env})
 
-    def test_por_defecto_off_y_solo_mtp_u_off(self):
-        # Sin la variable, el preset queda como hoy (drafting=off): es lo que mantiene viva la cola de eliminatorias.
-        self.assertEqual(self.cabeza().stdout.split(), ["off"])
+    def test_por_defecto_el_del_modelo_y_solo_mtp_off_o_auto(self):
+        # Sin la variable, Q2_0 queda en drafting=off, que mantiene viva la cola de eliminatorias; IQ3_S, en auto.
+        self.assertEqual(self.cabeza().stdout.split(), ["auto" if ELEGIDO["variante"] == "IQ3_S" else "off"])
+        self.assertEqual(self.cabeza(STRATA_MODEL="Q2_0").stdout.split(), ["off"])
+        self.assertEqual(self.cabeza(STRATA_MODEL="IQ3_S").stdout.split(), ["auto"])
         self.assertEqual(self.cabeza(STRATA_BORRADOR="mtp").stdout.split(), ["mtp"])
+        self.assertEqual(self.cabeza(STRATA_MODEL="Q2_0", STRATA_BORRADOR="auto").stdout.split(), ["auto"])
         self.assertEqual(self.cabeza(STRATA_BORRADOR="dflash2").returncode, 2)
 
     def set_de(self, **env):
         t = SCRIPT.read_text()
         limpio = {k: v for k, v in os.environ.items() if not k.startswith("STRATA_")}
-        r = subprocess.run(["bash", "-c", t[:t.index("comun=(")] + 'echo "$BORRADOR|$SET"\n', str(SCRIPT)], capture_output=True,
+        r = subprocess.run(["bash", "-c", t[:t.index("comun=(")] + 'echo "$BORRADOR|$SET"\n', Q2_0_SCRIPT], capture_output=True,
                            text=True, env={**limpio, **env})
+        self.stderr = r.stderr
         return r.returncode, r.stdout.strip()
 
     def test_la_palabra_borrador_en_strata_set_manda_y_no_llega_a_strata(self):
@@ -435,13 +464,27 @@ class ElBorrador(unittest.TestCase):
                          (0, "mtp|vram-reserve-mib=1152 resident-experts=on"))
         self.assertEqual(self.set_de(STRATA_SET="borrador=mtp"), (0, "mtp|vram-reserve-mib=1152"))
         self.assertEqual(self.set_de(STRATA_SET="borrador=off", STRATA_BORRADOR="mtp"), (0, "off|vram-reserve-mib=1152"))
-        self.assertEqual(self.set_de(STRATA_SET="borrador=auto")[0], 2)
+        self.assertEqual(self.set_de(STRATA_SET="borrador=auto"), (0, "auto|vram-reserve-mib=1152"))
+        self.assertEqual(self.set_de(STRATA_SET="borrador=dflash2")[0], 2)
         self.assertIn('-e STRATA_SET="$SET"', SCRIPT.read_text())
+
+    def test_iq3_s_sirve_su_set_de_fabrica_y_la_tabla_q8_si_esta(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(self.set_de(STRATA_MODEL="IQ3_S", MODELO_DIR=d), (0, "auto|" + FABRICA_IQ3_S))
+            self.assertIn(f"aviso: falta {TABLA_Q8}", self.stderr)
+            (Path(d) / TABLA_Q8).write_text("tabla")
+            con_tabla = FABRICA_IQ3_S + " ple-gguf=/models/" + TABLA_Q8
+            self.assertEqual(self.set_de(STRATA_MODEL="IQ3_S", MODELO_DIR=d), (0, "auto|" + con_tabla))
+            self.assertNotIn("aviso: falta", self.stderr)
+            self.assertEqual(self.set_de(STRATA_MODEL="IQ3_S", MODELO_DIR=d, STRATA_SET="borrador=off"),
+                             (0, "off|" + con_tabla))
+        self.assertIn("[[ $CUANT != IQ3_S ]] || comun+=(-e DRAFT_VOCAB=latin)", SCRIPT.read_text())
 
     def test_motor_lo_pone_en_el_preset_sin_red_antes_de_cargar(self):
         t = SCRIPT.read_text()
         funcion = t[t.index("poner_borrador() {"):t.index("\n}\n", t.index("poner_borrador() {"))]
-        for opcion in ("--network none", "--cap-drop ALL", "--security-opt no-new-privileges", 'd["drafting"] = b'):
+        for opcion in ("--network none", "--cap-drop ALL", "--security-opt no-new-privileges",
+                       'v = None if b == "auto" else b', 'd["drafting"] = v'):
             self.assertIn(opcion, funcion)
         motor = t[t.index("  motor)"):t.index(";;", t.index("  motor)"))]
         self.assertLess(motor.index("poner_borrador"), motor.index('docker run -d --name "$NOMBRE"'))
@@ -578,8 +621,58 @@ class EnReposo(unittest.TestCase):
         self.assertIn("--exit-idle-time=", SCRIPT.read_text())
 
 
-if __name__ == "__main__":
-    unittest.main()
+
+def _hay_systemd_de_usuario() -> bool:
+    r = subprocess.run(["systemctl", "--user", "is-system-running"], capture_output=True, text=True)
+    return r.stdout.strip() in ("running", "degraded")
+
+
+class ElCerrojoDeLaGrafica(unittest.TestCase):
+    """Strata tiene el cerrojo de la gráfica mientras está despierto (Hiram, 2026-11-28): lo toma `motor` (y
+    `preparar`) después de parar lo anterior, lo suelta `parar`, y si otro lo tiene espera y se niega diciendo quién.
+    Lo guarda una unidad transitoria porque systemd mata lo que deja vivo un ExecStartPre."""
+
+    def test_motor_y_preparar_lo_toman_y_parar_lo_suelta(self):
+        t = SCRIPT.read_text()
+        motor = t[t.index("  motor)"):t.index(";;", t.index("  motor)"))]
+        self.assertLess(motor.index("    parar\n"), motor.index("tomar_grafica"))
+        self.assertLess(motor.index("tomar_grafica"), motor.index("docker run"))
+        preparar = t[t.index("  preparar)"):t.index(";;", t.index("  preparar)"))]
+        self.assertLess(preparar.index("parar; tomar_grafica"), preparar.index("docker run"))
+        parar = t[t.index("parar() {"):t.index("}", t.index("parar() {"))]
+        self.assertIn("soltar_grafica", parar)
+        self.assertIn("banco-modelos-20261117/gpu.lock", variable("CERROJO"))
+        self.assertEqual(variable("CERROJO_ESPERA_S"), "600")
+
+    @unittest.skipUnless(shutil.which("systemd-run") and _hay_systemd_de_usuario(), "sin systemd de usuario")
+    def test_lo_tiene_mientras_vive_y_se_niega_si_esta_ocupado(self):
+        t = SCRIPT.read_text()
+        funciones = t[t.index("CERROJO=${STRATA_CERROJO"):t.index("parar() {")]
+        with tempfile.TemporaryDirectory() as d:
+            cerrojo = str(Path(d) / "gpu.lock")
+            unidad = f"prueba-cerrojo-strata-{os.getpid()}"
+            env = {**os.environ, "STRATA_CERROJO": cerrojo, "STRATA_CERROJO_UNIDAD": unidad,
+                   "STRATA_CERROJO_ESPERA_S": "1"}
+            correr = lambda orden: subprocess.run(["bash", "-euo", "pipefail", "-c", funciones + orden],
+                                                  capture_output=True, text=True, env=env, timeout=60)
+            libre = lambda: subprocess.run(["flock", "-n", cerrojo, "true"]).returncode == 0
+            try:
+                r = correr("tomar_grafica")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertFalse(libre())                    # sigue tomado cuando tomar_grafica ya salió
+                self.assertEqual(correr("soltar_grafica").returncode, 0)
+                self.assertTrue(libre())
+                with open(cerrojo, "a") as f:                # otro lo tiene: espera 1 s y se niega diciendo quién
+                    import fcntl
+                    fcntl.flock(f, fcntl.LOCK_EX)
+                    r = correr("tomar_grafica")
+                    self.assertEqual(r.returncode, 1)
+                    self.assertIn("ocupada", r.stderr)
+                    self.assertIn(f"{os.getpid()}:", r.stderr)
+                self.assertTrue(libre())                     # la espera propia no se queda con él
+            finally:
+                subprocess.run(["systemctl", "--user", "stop", unidad], capture_output=True)
+
 
 
 class LaRutaFijaEsDeQ2_0(unittest.TestCase):
@@ -600,8 +693,8 @@ class LaRutaFijaEsDeQ2_0(unittest.TestCase):
             cuerpo = texto[:texto.index('case "${1:-}" in')]
             dobles = ("docker() { case \"$1 ${2:-}\" in 'info ') echo nvidia ;; 'network inspect') echo true ;; "
                       "*) return 0 ;; esac; }\nopenssl() { echo llave-de-prueba; }\n")
-            # $0 es el lanzador, para que lea su elegido.yaml (Q2_0, relativo a esta casa de prueba).
-            return subprocess.run(["/bin/bash", "-c", dobles + cuerpo + "\ncomprobar && echo pasa\n", str(SCRIPT)],
+            # $0 está al lado de un elegido.yaml de Q2_0, cuya carpeta es relativa a esta casa de prueba.
+            return subprocess.run(["/bin/bash", "-c", dobles + cuerpo + "\ncomprobar && echo pasa\n", Q2_0_SCRIPT],
                                   env={"HOME": str(casa), "PATH": "/usr/bin:/bin"},
                                   capture_output=True, text=True, timeout=20)
 
@@ -620,3 +713,7 @@ class LaRutaFijaEsDeQ2_0(unittest.TestCase):
                            "Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00002-of-00002.gguf")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("pasa", r.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

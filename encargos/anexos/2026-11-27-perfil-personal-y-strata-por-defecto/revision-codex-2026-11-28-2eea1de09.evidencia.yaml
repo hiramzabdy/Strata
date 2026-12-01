@@ -1,0 +1,8 @@
+- comando: python3 -m pytest -q integrations/ariz/test_strata_sh.py
+  codigo: 0
+- comando: bash integrations/ariz/strata.sh elegido
+  codigo: 0
+- comando: python3 -B -m pytest -q integrations/ariz/test_hermes_compactacion.py
+  codigo: 0
+- comando: python3 -B -m unittest discover -s "$ARIZ_RAIZ/ariz-core/tests" -p test_hermes.py
+  codigo: 0
