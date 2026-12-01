@@ -21,3 +21,15 @@ hallazgos:
     elegido.yaml.lock vacío; el YAML vivo sigue ausente.
   reproducido: true
   criterio: 1
+correcciones:
+- id: C3
+  estado: corregido
+  commits: [7287141aa, fcd95bdca]
+  integrado: f0c3d7f88
+  fecha: '2026-12-01'
+  nota: Integrado por decisión de Hiram sin revisión previa (h-20261201); Codex lo comprueba en su próxima pasada.
+- id: C4
+  estado: corregido
+  commits: [71d7900d8]
+  integrado: f0c3d7f88
+  fecha: '2026-12-01'
