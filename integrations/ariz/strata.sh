@@ -226,6 +226,9 @@ comun=(--gpus all --ulimit memlock=-1:-1 --shm-size 2g --stop-timeout 120
        -e API_KEY_FILE=/data/api_key -e TUNE=skip
        -e STRATA_SET="$SET")
 [[ $CUANT != IQ3_S ]] || comun+=(-e DRAFT_VOCAB=latin)
+# Una familia empaquetada guarda sus ajustes en su propio preset: el «docker» de Flash Next lleva kv=int8, que el
+# motor de Inkling rechaza («unknown --kv value»), y lo que ella guardase pisaría el de Flash Next.
+[[ $FAMILIA != inkling-* ]] || comun+=(-e PRESET="docker-$FAMILIA")
 
 # Espera a que `url` responda /models con un modelo cargado (el criterio del healthcheck de la imagen, sin
 # su intervalo de 30 s) y comprueba el n_ctx y la salida por defecto. La llave no pasa por la línea de órdenes y se

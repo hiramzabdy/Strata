@@ -322,6 +322,7 @@ class ModeloElegido(unittest.TestCase):
         self.assertEqual(self.ejecutar("elegir", "IQ3_XXS").returncode, 0)
         self.assertNotIn("familia", self.elegido.read_text())   # Flash Next deja el fichero de siempre
         self.assertEqual(self.ejecutar("elegido").stdout.strip(), f"IQ3_XXS {self.pesos}")
+        self.assertIn('[[ $FAMILIA != inkling-* ]] || comun+=(-e PRESET="docker-$FAMILIA")', SCRIPT.read_text())
 
     def preparar_iq3_xxs(self):
         for fragmento in ("x-00001-of-00002.gguf", "x-00002-of-00002.gguf"):
