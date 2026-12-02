@@ -305,6 +305,24 @@ class ModeloElegido(unittest.TestCase):
         self.assertEqual(self.fabrica.read_bytes(), antes)   # el versionado no se toca: el repositorio queda limpio
         self.assertIn("IQ3_XXS", self.elegido.read_text())
 
+    def test_inkling_se_elige_con_su_familia_y_su_contexto_sin_gguf_ni_pack(self):
+        pesos = self.pesos.parent / "inkling-2-mini-strata-sq-15"
+        pesos.mkdir()
+        r = self.ejecutar("elegir", "SQ-15", "inkling-2-mini", "131072")
+        self.assertNotEqual(r.returncode, 0)   # sin su .strata no se elige
+        self.assertIn("Falta el .strata", r.stderr)
+        (pesos / "Inkling-2-Mini-SQ-15.strata").write_text("pesos")
+        r = self.ejecutar("elegir", "SQ-15", "inkling-2-mini", "131072")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.ejecutar("elegido").stdout.strip(), f"SQ-15 {pesos} inkling-2-mini 131072")
+        self.assertIn("familia: inkling-2-mini", self.elegido.read_text())
+        for malo in (("SQ-15", "Inkling"), ("SQ-15", "inkling-2-mini", "128k"), ("sq-15",)):
+            self.assertEqual(self.ejecutar("elegir", *malo).returncode, 2, malo)
+        self.preparar_iq3_xxs()
+        self.assertEqual(self.ejecutar("elegir", "IQ3_XXS").returncode, 0)
+        self.assertNotIn("familia", self.elegido.read_text())   # Flash Next deja el fichero de siempre
+        self.assertEqual(self.ejecutar("elegido").stdout.strip(), f"IQ3_XXS {self.pesos}")
+
     def preparar_iq3_xxs(self):
         for fragmento in ("x-00001-of-00002.gguf", "x-00002-of-00002.gguf"):
             (self.pesos / fragmento).write_text("peso")

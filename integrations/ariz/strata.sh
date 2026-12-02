@@ -11,7 +11,7 @@
 #   bash integrations/ariz/strata.sh importar-mtp DIR   # una vez y a mano: copia la capa MTP ya preparada (sin red)
 #   bash integrations/ariz/strata.sh despertar   # carga el modelo si dormía y espera su respuesta; dice contexto, salida y qué sirve
 #   bash integrations/ariz/strata.sh elegido    # muestra la variante declarada y su carpeta
-#   bash integrations/ariz/strata.sh elegir VARIANTE   # guarda una variante preparada para el servicio
+#   bash integrations/ariz/strata.sh elegir VARIANTE [FAMILIA [CONTEXTO]]   # guarda una variante preparada para el servicio
 #   bash integrations/ariz/strata.sh parar       # para el contenedor (el servicio lo hace solo en reposo)
 #   bash integrations/ariz/strata.sh borrar      # además borra imagen, red y datos
 #   motor | puente                     # los usa ariz-strata.service; no se llaman a mano
@@ -101,30 +101,38 @@ import yaml
 try:
     datos = yaml.safe_load(Path(sys.argv[1]).read_text(encoding="utf-8"))
     variante, carpeta = datos["variante"], datos["carpeta"]
+    familia, contexto = datos.get("familia", "qwen"), datos.get("contexto", 262144)
     if not isinstance(variante, str) or not isinstance(carpeta, str):
         raise ValueError("variante y carpeta tienen que ser texto")
     ruta, base = PurePosixPath(carpeta), PurePosixPath(sys.argv[2])
-    if not re.fullmatch(r"[A-Z0-9_]+(\.[a-z0-9-]+)?", variante) or "\n" in carpeta:
+    if not re.fullmatch(r"[A-Z0-9_]+(-[0-9]+)?(\.[a-z0-9-]+)?", variante) or "\n" in carpeta:
         raise ValueError("variante o carpeta no válida")
+    if not isinstance(familia, str) or not re.fullmatch(r"[a-z0-9_-]+", familia) or type(contexto) is not int:
+        raise ValueError("familia o contexto no válidos")
     if ruta.is_absolute() or ".." in ruta.parts or ruta == base or not ruta.is_relative_to(base):
         raise ValueError(f"la carpeta {carpeta!r} no está dentro de ~/{base}")
 except (OSError, KeyError, TypeError, ValueError, yaml.YAMLError) as exc:
     sys.exit(f"No se pudo leer el modelo elegido ({sys.argv[1]}): {exc}")
 print(variante)
 print(Path.home() / carpeta)
+print(familia)
+print(contexto)
 PY
 }
-VARIANTE_ELEGIDA=""; MODELO_ELEGIDO=""; ERROR_ELEGIDO=""
+VARIANTE_ELEGIDA=""; MODELO_ELEGIDO=""; FAMILIA_ELEGIDA=""; CONTEXTO_ELEGIDO=""; ERROR_ELEGIDO=""
 if seleccion=$(leer_elegido "$([[ -f $ELEGIDO ]] && echo "$ELEGIDO" || echo "$FABRICA")" 2>&1); then
   mapfile -t seleccion <<< "$seleccion"
   VARIANTE_ELEGIDA=${seleccion[0]}
   MODELO_ELEGIDO=${seleccion[1]}
+  FAMILIA_ELEGIDA=${seleccion[2]}
+  CONTEXTO_ELEGIDO=${seleccion[3]}
 else
   ERROR_ELEGIDO=$seleccion
 fi
 if [[ ${1:-} == elegido ]]; then
   [[ -z $ERROR_ELEGIDO ]] || { echo "$ERROR_ELEGIDO" >&2; exit 1; }
-  printf '%s %s\n' "$VARIANTE_ELEGIDA" "$MODELO_ELEGIDO"; exit
+  extra=""; [[ $FAMILIA_ELEGIDA == qwen && $CONTEXTO_ELEGIDO == 262144 ]] || extra=" $FAMILIA_ELEGIDA $CONTEXTO_ELEGIDO"
+  printf '%s %s%s\n' "$VARIANTE_ELEGIDA" "$MODELO_ELEGIDO" "$extra"; exit
 fi
 
 IMAGEN=${STRATA_IMAGEN:-ghcr.io/niko1221/strata@sha256:547f07819a53675a7b04f11a9440ad96d75a3218638a83ca0e508ccb293db7d1}
@@ -141,7 +149,7 @@ MODELO=${MODELO_DIR:-$MODELO_ELEGIDO}   # una prueba puntual (STRATA_MODEL, MODE
 DATOS_BASE=$HOME/.local/share/ariz/strata-datos
 variante_de_carga() {
   VARIANTE=$1
-  [[ $VARIANTE =~ ^[A-Za-z0-9_]+(\.[a-z0-9-]+)?$ ]] || { echo "Variante no válida: $VARIANTE" >&2; exit 2; }
+  [[ $VARIANTE =~ ^[A-Za-z0-9_]+(-[0-9]+)?(\.[a-z0-9-]+)?$ ]] || { echo "Variante no válida: $VARIANTE" >&2; exit 2; }
   CUANT=${VARIANTE%%.*}
   SUFIJO=""; [[ $VARIANTE == *.* ]] && SUFIJO=${VARIANTE#*.}
   DATOS=$DATOS_BASE${SUFIJO:+-$SUFIJO}
@@ -171,11 +179,13 @@ RED=strata-sin-red
 MEMORIA=${STRATA_MEMORIA:-55g}
 [[ $MEMORIA =~ ^[0-9]+g$ ]] && (( ${MEMORIA%g} >= 8 && ${MEMORIA%g} <= 55 )) ||
   { echo "STRATA_MEMORIA de 8g a 55g: $MEMORIA" >&2; exit 2; }
-# La familia que Strata lee (FAMILY): qwen; coder para Flash Next Coder.
+# La familia que Strata lee (FAMILY): qwen; coder para Flash Next Coder; inkling-2-mini, cuyos pesos son un .strata.
 FAMILIA=${STRATA_FAMILIA:-qwen}
+[[ -n ${STRATA_FAMILIA:-} || -z $FAMILIA_ELEGIDA ]] || FAMILIA=$FAMILIA_ELEGIDA
 [[ $FAMILIA =~ ^[a-z0-9_-]+$ ]] || { echo "STRATA_FAMILIA no válida: $FAMILIA" >&2; exit 2; }
-# 262,144 = el contexto nativo de Flash Next, el peldaño nativo-262k de Pixel.
+# 262,144 = el contexto nativo de Flash Next, el peldaño nativo-262k de Pixel; otra familia lo declara en el elegido.
 CONTEXTO=${STRATA_CONTEXTO:-262144}
+[[ -n ${STRATA_CONTEXTO:-} || -z $CONTEXTO_ELEGIDO ]] || CONTEXTO=$CONTEXTO_ELEGIDO
 [[ $CONTEXTO =~ ^[0-9]+$ ]] || { echo "STRATA_CONTEXTO no es un número: $CONTEXTO" >&2; exit 2; }
 SALIDA_MAX=32768
 PUERTO=${STRATA_PUERTO:-8081}
@@ -334,9 +344,11 @@ if b == "mtp" and not os.path.isdir("/data/Strata-data/mtp/rt"):
 # qwen3.8-flash-next-gsq-rco-[<familia>-][<sufijo>-]<cuant>. Así un MODELO_DIR o un enlace equivocados no cargan otros
 # pesos con el nombre, el pack o la marca de una variante (revisión de Codex del 2026-11-24, C2).
 carpeta_esperada() {
+  if empaquetada; then echo "$FAMILIA-strata-${CUANT,,}"; return; fi
   local f=""; [[ $FAMILIA != qwen ]] && f="$FAMILIA-"
   echo "qwen3.8-flash-next-gsq-rco-$f${SUFIJO:+$SUFIJO-}${CUANT,,}"
 }
+empaquetada() { [[ $FAMILIA == inkling-* ]]; }   # pesos en un .strata que ya es su pack: ni GGUF ni `preparar`
 modelo_casa() {
   local real; real=$(basename -- "$(readlink -f -- "$MODELO")")
   [[ $real == "$(carpeta_esperada)" ]] || {
@@ -348,6 +360,10 @@ modelo_casa() {
 PARTE_Q2_0=Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00002-of-00002.gguf
 pesos_presentes() {
   local primero
+  if empaquetada; then
+    for primero in "$MODELO"/*-"$CUANT".strata; do [[ -s $primero ]] && return; done
+    echo "Falta el .strata de $VARIANTE en $MODELO: el modelo no está entero" >&2; return 2
+  fi
   if [[ $VARIANTE == Q2_0 && $FAMILIA == qwen && ! -s $MODELO/$PARTE_Q2_0 ]]; then
     echo "$MODELO no tiene $PARTE_Q2_0: el modelo no está entero" >&2; return 2
   fi
@@ -359,6 +375,7 @@ pesos_presentes() {
 }
 
 pack_preparado() {
+  empaquetada && return
   [[ -f $PREPARADO ]] || { echo "Strata ($VARIANTE) sin preparar: 'bash $0 preparar', a mano (necesita red)." >&2; return 2; }
   [[ -z $SUFIJO || -f $PREPARADO_PROPIO ]] || { echo "Strata ($VARIANTE): falta $PREPARADO_PROPIO en su volumen." >&2; return 2; }
 }
@@ -375,17 +392,18 @@ comprobar() {
 
 case "${1:-}" in
   elegir)
-    [[ $# == 2 && $2 =~ ^[A-Z0-9_]+(\.[a-z0-9-]+)?$ ]] || { echo "uso: $0 elegir <VARIANTE>" >&2; exit 2; }
+    [[ $# -ge 2 && $# -le 4 && $2 =~ ^[A-Z0-9_]+(-[0-9]+)?(\.[a-z0-9-]+)?$ && ${3:-qwen} =~ ^[a-z0-9_-]+$ && ${4:-262144} =~ ^[0-9]+$ ]] ||
+      { echo "uso: $0 elegir <VARIANTE> [FAMILIA [CONTEXTO]]" >&2; exit 2; }
     # Primero se valida, que sólo lee: una selección rechazada no crea ni el cerrojo ni la carpeta del estado
     # (revisión de Codex del 2026-12-01, C4).
-    FAMILIA=qwen
+    FAMILIA=${3:-qwen}; CONTEXTO=${4:-262144}
     variante_de_carga "$2"
     MODELO=$HOME/$MODELOS_BASE/$(carpeta_esperada)
     modelo_casa
     pesos_presentes
     pack_preparado
     pack=$DATOS/Strata-data/packs/${CUANT,,}
-    [[ -s $pack/dense.bin && -s $pack/experts.bin && -s $pack/index.txt ]] || {
+    empaquetada || [[ -s $pack/dense.bin && -s $pack/experts.bin && -s $pack/index.txt ]] || {
       echo "El pack de $VARIANTE está incompleto en $pack" >&2; exit 2; }
     # Un cerrojo serializa `elegir` desde aquí (escribir, despertar y, si falla, deshacer): sin él, la vuelta atrás de
     # un despertar fallido pisaba la elección de otro `elegir` ya confirmada (revisión de Codex del 2026-11-28, C1). Se
@@ -396,7 +414,7 @@ case "${1:-}" in
     # Se guarda el vivo anterior, o su ausencia: si el despertar falla, la elección vuelve a como estaba.
     previo=""; [[ ! -f $ELEGIDO ]] || { previo=$(mktemp "$ELEGIDO.previo.XXXXXX"); cp -p -- "$ELEGIDO" "$previo"; }
     # Una sustitución atómica permite que motor y otros clientes lean cualquiera de las dos selecciones completas.
-    python3 - "$ELEGIDO" "$VARIANTE" "$MODELO" <<'PY' || { [[ -z $previo ]] || rm -f -- "$previo"; exit 1; }
+    python3 - "$ELEGIDO" "$VARIANTE" "$MODELO" "$FAMILIA" "$CONTEXTO" <<'PY' || { [[ -z $previo ]] || rm -f -- "$previo"; exit 1; }
 import os
 from pathlib import Path
 import sys
@@ -411,7 +429,10 @@ if carpeta.is_relative_to(Path.home()):
 with NamedTemporaryFile(mode="w", encoding="utf-8", dir=destino.parent, delete=False) as archivo:
     temporal = Path(archivo.name)
     try:
-        yaml.safe_dump({"variante": sys.argv[2], "carpeta": str(carpeta)}, archivo, sort_keys=False)
+        datos = {"variante": sys.argv[2], "carpeta": str(carpeta)}
+        if (sys.argv[4], sys.argv[5]) != ("qwen", "262144"):   # Flash Next deja el fichero de siempre
+            datos.update(familia=sys.argv[4], contexto=int(sys.argv[5]))
+        yaml.safe_dump(datos, archivo, sort_keys=False)
         archivo.flush()
         os.fchmod(archivo.fileno(), 0o644)
         os.fsync(archivo.fileno())

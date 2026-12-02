@@ -59,7 +59,9 @@ sus partes: una carpeta de Q2_0 con otros pesos no carga.
 Para medir otra configuración sin tocar el servicio, el script lee del entorno `STRATA_MODEL`, `MODELO_DIR`,
 `STRATA_SET`, `STRATA_CONTEXTO`, `STRATA_MEMORIA` (de 8g a 55g; 55g por defecto, el techo de la caja
 `ariz-inferencia.slice`), `STRATA_IMAGEN` (sólo `ghcr.io/niko1221/strata` por digest), `STRATA_FAMILIA` (`qwen` o `coder`) y `STRATA_BORRADOR`. Esas variables se aplican a
-la ejecución puntual. `elegir` usa la familia Qwen y la carpeta de la configuración declarada.
+la ejecución puntual. `elegir` usa la familia Qwen con 262,144 de contexto y la carpeta de la configuración declarada;
+`elegir SQ-15 inkling-2-mini 131072` elige Inkling 2 Mini, cuyos pesos son un `.strata` que ya es su pack (carpeta
+`inkling-2-mini-strata-sq-15`, sin GGUF ni `preparar`), y el elegido guarda entonces `familia` y `contexto`.
 Strata guarda el pack por cuantización, así que `STRATA_MODEL` admite un sufijo (`IQ2_XS.abliterated-sc117`) que da
 otro volumen de datos y otra marca; `MODELO_DIR` tiene que ser, por su destino real, la carpeta de esa variante.
 `STRATA_MODEL`, `MODELO_DIR`, `STRATA_FAMILIA` y `STRATA_MEMORIA` mandan sobre `elegido.yaml` (con las dos primeras basta
