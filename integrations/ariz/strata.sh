@@ -19,7 +19,7 @@
 # Requisito previo, una vez y con sudo: NVIDIA Container Toolkit.
 #
 # Qué aísla (lo fija integrations/ariz/test_strata_sh.py):
-#   - imagen fijada por digest (0.2.23-cuda13, publicada en ghcr.io por el repositorio Niko1221/Strata; la unidad de
+#   - imagen fijada por digest (0.2.27-cuda13, publicada en ghcr.io por el repositorio Niko1221/Strata; la unidad de
 #     ariz-core la declara también con STRATA_IMAGEN, que manda);
 #   - el modelo elegido (elegido.yaml, el vivo de ~/.local/state/ariz/strata o el de fábrica: IQ3_S con su tabla Q8_0), montado en SÓLO LECTURA; la carpeta personal no se monta; sólo se escribe en
 #     $HOME/.local/share/ariz/strata-datos (el «pack» que prepara Strata, unos 38 GB, y su capa MTP);
@@ -135,9 +135,10 @@ if [[ ${1:-} == elegido ]]; then
   printf '%s %s%s\n' "$VARIANTE_ELEGIDA" "$MODELO_ELEGIDO" "$extra"; exit
 fi
 
-IMAGEN=${STRATA_IMAGEN:-ghcr.io/niko1221/strata@sha256:547f07819a53675a7b04f11a9440ad96d75a3218638a83ca0e508ccb293db7d1}
-# 0.2.23-cuda13, la misma que declara ariz-core en systemd/ariz-strata.service (STRATA_IMAGEN), que es la que manda
-# en el servicio. Otra, para medir o volver atrás (0.2.20: sha256:ca619664…), siempre de Niko1221/Strata por digest.
+IMAGEN=${STRATA_IMAGEN:-ghcr.io/niko1221/strata@sha256:b6dd088e08ccf41c6332e5b7e07dbc2789e49813eedd9d7b748e1ee5cff3e42b}
+# 0.2.27-cuda13, la misma que declara ariz-core en systemd/ariz-strata.service (STRATA_IMAGEN), que es la que manda
+# en el servicio; sin pérdida para Flash Next IQ3_S frente a 0.2.23 (/mnt/ssd/bancos/strata0227-qwen4-20261204).
+# Otra, para medir o volver atrás (0.2.23: sha256:547f0781…), siempre de Niko1221/Strata por digest.
 [[ $IMAGEN =~ ^ghcr\.io/niko1221/strata@sha256:[0-9a-f]{64}$ ]] || { echo "STRATA_IMAGEN no fijada por digest: $IMAGEN" >&2; exit 2; }
 MODELO=${MODELO_DIR:-$MODELO_ELEGIDO}   # una prueba puntual (STRATA_MODEL, MODELO_DIR) no necesita el fichero elegido
 # La cuantización que Strata lee en MODELO (su variable MODEL). Se puede cambiar para probar otra

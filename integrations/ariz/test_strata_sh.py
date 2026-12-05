@@ -21,9 +21,9 @@ from pathlib import Path
 AQUI = Path(__file__).resolve().parent
 SCRIPT = AQUI / "strata.sh"
 PIXEL = AQUI.parents[2] / "pixel-agent/contratos"
-# 0.2.23-cuda13, la que declara ariz-core en systemd/ariz-strata.service (2ea7d5f7). La 0.2.20 (motor 0.1.66) era
-# sha256:ca61966471c97478f02a519386bdae1636c853705baffc413a6a4d92f82718d7.
-DIGEST = "ghcr.io/niko1221/strata@sha256:547f07819a53675a7b04f11a9440ad96d75a3218638a83ca0e508ccb293db7d1"
+# 0.2.27-cuda13, la que declara ariz-core en systemd/ariz-strata.service (desde el 2026-12-05). La 0.2.23 era
+# sha256:547f07819a53675a7b04f11a9440ad96d75a3218638a83ca0e508ccb293db7d1.
+DIGEST = "ghcr.io/niko1221/strata@sha256:b6dd088e08ccf41c6332e5b7e07dbc2789e49813eedd9d7b748e1ee5cff3e42b"
 NUCLEO_UNIDAD = Path.home() / "Ariz/ariz-core/systemd/ariz-strata.service"
 DATOS_BASE = str(Path.home() / ".local/share/ariz/strata-datos")
 MODELO = str(Path.home() / ".local/share/ariz/modelos/qwen3.8-flash-next-gsq-rco-q2_0")
