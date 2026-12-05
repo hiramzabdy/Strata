@@ -105,7 +105,7 @@ try:
     if not isinstance(variante, str) or not isinstance(carpeta, str):
         raise ValueError("variante y carpeta tienen que ser texto")
     ruta, base = PurePosixPath(carpeta), PurePosixPath(sys.argv[2])
-    if not re.fullmatch(r"[A-Z0-9_]+(-[0-9]+)?(\.[a-z0-9-]+)?", variante) or "\n" in carpeta:
+    if not re.fullmatch(r"(UD-)?[A-Z0-9_]+(-[0-9]+)?(\.[a-z0-9-]+)?", variante) or "\n" in carpeta:
         raise ValueError("variante o carpeta no válida")
     if not isinstance(familia, str) or not re.fullmatch(r"[a-z0-9_-]+", familia) or type(contexto) is not int:
         raise ValueError("familia o contexto no válidos")
@@ -150,7 +150,7 @@ MODELO=${MODELO_DIR:-$MODELO_ELEGIDO}   # una prueba puntual (STRATA_MODEL, MODE
 DATOS_BASE=$HOME/.local/share/ariz/strata-datos
 variante_de_carga() {
   VARIANTE=$1
-  [[ $VARIANTE =~ ^[A-Za-z0-9_]+(-[0-9]+)?(\.[a-z0-9-]+)?$ ]] || { echo "Variante no válida: $VARIANTE" >&2; exit 2; }
+  [[ $VARIANTE =~ ^(UD-)?[A-Za-z0-9_]+(-[0-9]+)?(\.[a-z0-9-]+)?$ ]] || { echo "Variante no válida: $VARIANTE" >&2; exit 2; }
   CUANT=${VARIANTE%%.*}
   SUFIJO=""; [[ $VARIANTE == *.* ]] && SUFIJO=${VARIANTE#*.}
   DATOS=$DATOS_BASE${SUFIJO:+-$SUFIJO}
@@ -197,6 +197,10 @@ RESERVA_MIB=${STRATA_RESERVA_MIB:-1152}   # la que se pide a Strata para que que
 # Q8_0 de su carpeta, KV de 8 bits, 32,768 de KV residente en la gráfica y DFlash2 con el vocabulario latino.
 TABLA_Q8=Qwen3.8-Flash-Next-engram-Q8_0.gguf_file
 SET_DE_FABRICA="vram-reserve-mib=$RESERVA_MIB"
+# Qwen4-35B-A3B (familia qwen4-35b-a3b, el GGUF UD-Q4_K_XL de Unsloth) sirve con los valores de Strata: KV int8, reserva
+# de 512 MiB, caché de expertos auto y su borrador MTP en auto; es lo medido en /mnt/ssd/bancos/strata0227-qwen4-20261204.
+qwen4() { [[ $FAMILIA == qwen4-* ]]; }
+qwen4 && SET_DE_FABRICA=""
 if [[ $CUANT == IQ3_S ]]; then
   SET_DE_FABRICA+=" kv=int8 kv-resident=32768 kv-grow=off STRATA_RESIDENT_HEADROOM_GIB=2 STRATA_SSD_GBPS=1.8"
   if [[ -s $MODELO/$TABLA_Q8 ]]; then SET_DE_FABRICA+=" ple-gguf=/models/$TABLA_Q8"
@@ -228,8 +232,9 @@ comun=(--gpus all --ulimit memlock=-1:-1 --shm-size 2g --stop-timeout 120
        -e STRATA_SET="$SET")
 [[ $CUANT != IQ3_S ]] || comun+=(-e DRAFT_VOCAB=latin)
 # Una familia empaquetada guarda sus ajustes en su propio preset: el «docker» de Flash Next lleva kv=int8, que el
-# motor de Inkling rechaza («unknown --kv value»), y lo que ella guardase pisaría el de Flash Next.
+# motor de Inkling rechaza («unknown --kv value»), y lo que ella guardase pisaría el de Flash Next. Qwen4 también.
 [[ $FAMILIA != inkling-* ]] || comun+=(-e PRESET="docker-$FAMILIA")
+qwen4 && comun+=(-e PRESET="docker-$FAMILIA" -e KV=int8 -e VISION=off)
 
 # Espera a que `url` responda /models con un modelo cargado (el criterio del healthcheck de la imagen, sin
 # su intervalo de 30 s) y comprueba el n_ctx y la salida por defecto. La llave no pasa por la línea de órdenes y se
@@ -349,6 +354,7 @@ if b == "mtp" and not os.path.isdir("/data/Strata-data/mtp/rt"):
 # pesos con el nombre, el pack o la marca de una variante (revisión de Codex del 2026-11-24, C2).
 carpeta_esperada() {
   if empaquetada; then echo "$FAMILIA-strata-${CUANT,,}"; return; fi
+  if qwen4; then echo "$FAMILIA-${CUANT,,}"; return; fi
   local f=""; [[ $FAMILIA != qwen ]] && f="$FAMILIA-"
   echo "qwen3.8-flash-next-gsq-rco-$f${SUFIJO:+$SUFIJO-}${CUANT,,}"
 }
@@ -396,7 +402,7 @@ comprobar() {
 
 case "${1:-}" in
   elegir)
-    [[ $# -ge 2 && $# -le 4 && $2 =~ ^[A-Z0-9_]+(-[0-9]+)?(\.[a-z0-9-]+)?$ && ${3:-qwen} =~ ^[a-z0-9_-]+$ && ${4:-262144} =~ ^[0-9]+$ ]] ||
+    [[ $# -ge 2 && $# -le 4 && $2 =~ ^(UD-)?[A-Z0-9_]+(-[0-9]+)?(\.[a-z0-9-]+)?$ && ${3:-qwen} =~ ^[a-z0-9_-]+$ && ${4:-262144} =~ ^[0-9]+$ ]] ||
       { echo "uso: $0 elegir <VARIANTE> [FAMILIA [CONTEXTO]]" >&2; exit 2; }
     # Primero se valida, que sólo lee: una selección rechazada no crea ni el cerrojo ni la carpeta del estado
     # (revisión de Codex del 2026-12-01, C4).
@@ -407,7 +413,8 @@ case "${1:-}" in
     pesos_presentes
     pack_preparado
     pack=$DATOS/Strata-data/packs/${CUANT,,}
-    empaquetada || [[ -s $pack/dense.bin && -s $pack/experts.bin && -s $pack/index.txt ]] || {
+    qwen4 && pack=$DATOS/Strata-data/packs/$FAMILIA-${CUANT,,}
+    empaquetada || [[ -s $pack/dense.bin && -s $pack/index.txt && ( -s $pack/experts.bin || -s $pack/native_experts.txt ) ]] || {
       echo "El pack de $VARIANTE está incompleto en $pack" >&2; exit 2; }
     # Un cerrojo serializa `elegir` desde aquí (escribir, despertar y, si falla, deshacer): sin él, la vuelta atrás de
     # un despertar fallido pisaba la elección de otro `elegir` ya confirmada (revisión de Codex del 2026-11-28, C1). Se
@@ -484,7 +491,7 @@ PY
     install -m 600 "$DATOS/api_key" "$LLAVE_CLIENTE"
     parar
     tomar_grafica
-    poner_borrador
+    qwen4 || poner_borrador
     docker run -d --name "$NOMBRE" --network "$RED" "${comun[@]}" "$IMAGEN" >/dev/null
     IP=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$RED\").IPAddress}}" "$NOMBRE")
     echo "$IP" > "$DATOS/ip"

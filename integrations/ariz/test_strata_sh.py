@@ -324,6 +324,31 @@ class ModeloElegido(unittest.TestCase):
         self.assertEqual(self.ejecutar("elegido").stdout.strip(), f"IQ3_XXS {self.pesos}")
         self.assertIn('[[ $FAMILIA != inkling-* ]] || comun+=(-e PRESET="docker-$FAMILIA")', SCRIPT.read_text())
 
+    def test_qwen4_se_elige_con_su_familia_su_carpeta_y_su_pack(self):
+        pesos = self.pesos.parent / "qwen4-35b-a3b-ud-q4_k_xl"
+        pesos.mkdir()
+        for fragmento in ("Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf", "Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf"):
+            (pesos / fragmento).write_text("peso")
+        r = self.ejecutar("elegir", "UD-Q4_K_XL", "qwen4-35b-a3b")
+        self.assertNotEqual(r.returncode, 0)   # sin preparar no se elige
+        (self.datos / ".preparado-UD-Q4_K_XL").touch()
+        pack = self.datos / "Strata-data/packs/qwen4-35b-a3b-ud-q4_k_xl"
+        pack.mkdir(parents=True)
+        for fichero in ("dense.bin", "index.txt"):
+            (pack / fichero).write_text("pack")
+        r = self.ejecutar("elegir", "UD-Q4_K_XL", "qwen4-35b-a3b")
+        self.assertNotEqual(r.returncode, 0)   # sin la lista de expertos nativos el pack no está entero
+        self.assertIn("incompleto", r.stderr)
+        (pack / "native_experts.txt").write_text("expertos")
+        r = self.ejecutar("elegir", "UD-Q4_K_XL", "qwen4-35b-a3b")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.ejecutar("elegido").stdout.strip(), f"UD-Q4_K_XL {pesos} qwen4-35b-a3b 262144")
+        for malo in (("ud-Q4_K_XL", "qwen4-35b-a3b"), ("UD-", "qwen4-35b-a3b"), ("XX-Q4_K_XL", "qwen4-35b-a3b")):
+            self.assertEqual(self.ejecutar("elegir", *malo).returncode, 2, malo)
+        texto = SCRIPT.read_text()
+        self.assertIn('qwen4 && comun+=(-e PRESET="docker-$FAMILIA" -e KV=int8 -e VISION=off)', texto)
+        self.assertIn("qwen4 || poner_borrador", texto)   # el borrador de Flash Next no se toca al servir Qwen4
+
     def preparar_iq3_xxs(self):
         for fragmento in ("x-00001-of-00002.gguf", "x-00002-of-00002.gguf"):
             (self.pesos / fragmento).write_text("peso")
